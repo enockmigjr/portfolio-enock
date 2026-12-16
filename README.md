@@ -288,9 +288,9 @@ npm test
 
 - **Site** : https://portfolio-emj.vercel.app
 - **Administration** : https://portfolio-emj.vercel.app/admin
-- **Projet Vercel** : `portfolio-emj` (équipe `enockmigjrs-projects`), déployé en production par la CLI.
+- **Projet Vercel** : `portfolio-emj` (équipe `enockmigjrs-projects`), connecté au dépôt GitHub : chaque push sur `main` déclenche un déploiement de production automatique.
 - **Base** : Turso, base `portfolio-emj` (hostname `portfolio-emj-juniormig.aws-eu-west-1.turso.io`, région `aws-eu-west-1`). Le schéma (14 tables), le contenu initial, le compte admin et le sel d'analyse sont initialisés automatiquement et de façon idempotente au premier démarrage de la fonction (`initDatabase()`), puis persistés dans Turso.
-- **Dépôt GitHub** : https://github.com/enockmigjr/portfolio-enock (branche `main`).
+- **Dépôt GitHub** : https://github.com/enockmigjr/portfolio-enock (branche `main`, connectée à Vercel).
 
 Variables d'environnement Vercel (Production, secrets non versionnés) :
 
@@ -311,7 +311,7 @@ Architecture serverless :
 - Les fichiers statiques (`assets/`, `cv/`, `social/`, `og-image.png`, `social-kit.zip`, `favicon.svg`…) restent servis par le CDN Vercel depuis `dist/`. Les routes API, SEO et HTML sont servies par la fonction Express.
 - Le client libSQL est distant (`@libsql/client` + Hrana sur Turso) : aucune écriture disque n'est nécessaire en serverless. Les PRAGMA incompatibles avec Turso (`busy_timeout`, `journal_mode`) sont réservés au mode fichier local.
 
-Déployer une mise à jour depuis la machine (CLI Vercel authentifiée, projet lié via `.vercel/project.json`, ignoré par git) :
+Déployer une mise à jour : un simple `git push origin main` suffit (déploiement automatique via l'intégration GitHub). Pour déployer sans passer par Git, la CLI Vercel reste disponible (projet lié via `.vercel/project.json`, ignoré par git) :
 
 ```bash
 npm run build
