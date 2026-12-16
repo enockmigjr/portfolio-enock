@@ -58,9 +58,9 @@ export function renderRobots(req: Request): string {
   return `${groups.join('\n\n')}\n\nSitemap: ${origin}/sitemap.xml\n# Résumé lisible par les moteurs génératifs : ${origin}/llms.txt\n# Version complète : ${origin}/llms-full.txt\n`;
 }
 
-export function renderSitemap(req: Request): string {
+export async function renderSitemap(req: Request): Promise<string> {
   const origin = siteOrigin(req);
-  const { projects } = getPublicContent();
+  const { projects } = await getPublicContent();
   const today = new Date().toISOString().slice(0, 10);
   const entries = [
     `  <url><loc>${escapeXml(`${origin}/`)}</loc><lastmod>${today}</lastmod><changefreq>weekly</changefreq><priority>1.0</priority></url>`,
@@ -90,9 +90,9 @@ function renderSkillLine(skill: Skill): string {
   return `${skill.name}${skill.category ? ` (${skill.category})` : ''}${skill.description ? ` : ${skill.description}` : ''}`;
 }
 
-export function renderLlmsTxt(req: Request): string {
+export async function renderLlmsTxt(req: Request): Promise<string> {
   const origin = siteOrigin(req);
-  const content = getPublicContent();
+  const content = await getPublicContent();
   const { settings, experiences, projects, skills, educations } = content;
   const faq = buildFaq(content);
   const lines: string[] = [
@@ -151,9 +151,9 @@ export function renderLlmsTxt(req: Request): string {
   return `${lines.join('\n')}\n`;
 }
 
-export function renderLlmsFull(req: Request): string {
+export async function renderLlmsFull(req: Request): Promise<string> {
   const origin = siteOrigin(req);
-  const content = getPublicContent();
+  const content = await getPublicContent();
   const { settings, experiences, projects, skills, educations } = content;
   const faq = buildFaq(content);
   const lines: string[] = [
@@ -232,7 +232,7 @@ let cachedHtml: string | null = null;
 
 function baseHtml(): string {
   if (cachedHtml === null) {
-    cachedHtml = fs.readFileSync(path.join(config.distDir, 'index.html'), 'utf8');
+    cachedHtml = fs.readFileSync(path.join(config.distDir, 'app-shell.html'), 'utf8');
   }
   return cachedHtml;
 }
@@ -364,7 +364,7 @@ function buildGraph(origin: string, pathname: string, content: ContentPayload, p
   return graph;
 }
 
-export function renderHtml(req: Request): string {
+export async function renderHtml(req: Request): Promise<string> {
   let html = baseHtml();
   const origin = siteOrigin(req);
   let pathname = req.path;
@@ -374,7 +374,7 @@ export function renderHtml(req: Request): string {
     // chemin mal encodé : on garde le chemin brut
   }
 
-  const content = getPublicContent();
+  const content = await getPublicContent();
   const { settings, projects } = content;
   const isAdmin = pathname === '/admin' || pathname.startsWith('/admin/');
   const projectMatch = /^\/chantiers\/([^/]+)\/?$/.exec(pathname);

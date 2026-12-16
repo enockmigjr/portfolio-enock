@@ -4,14 +4,14 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22.13"
+    "node": "24.x"
   },
   "description": "Portfolio créatif fullstack d'Enock J. Mignanwande — BIG 2027",
   "scripts": {
     "dev": "concurrently -k -n API,WEB -c green,cyan \"npm:dev:server\" \"npm:dev:client\"",
     "dev:server": "tsx watch --clear-screen=false server/index.ts",
     "dev:client": "vite",
-    "build": "npm run typecheck && vite build && tsup server/index.ts --format esm --platform node --target node22 --out-dir dist-server --clean --sourcemap",
+    "build": "npm run typecheck && vite build && tsup server/index.ts server/vercel.ts --format esm --platform node --target node22 --out-dir dist-server --clean --sourcemap && node scripts/postbuild.mjs",
     "start": "node dist-server/index.js",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.server.json",
     "test:api": "node tests/api.test.mjs",
@@ -24,6 +24,7 @@
     "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "@fontsource-variable/space-grotesk": "^5.3.1",
     "@fontsource/instrument-serif": "^5.3.1",
+    "@libsql/client": "^0.18.0",
     "compression": "^1.8.2",
     "express": "^5.3.0",
     "helmet": "^9.0.0",

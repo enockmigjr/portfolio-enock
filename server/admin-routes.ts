@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { adminContentRouter } from './admin-content-routes';
-import { getAdminById, db, getMessageDbRow, mapMessage } from './db';
+import { get, getAdminById, getMessageDbRow, mapMessage, run } from './db';
 import { hashPassword, verifyPassword } from './crypto';
 import {
   accountSchema,
@@ -30,22 +30,22 @@ adminRouter.get('/me', (req, res) => {
   res.json({ user: { id: admin.id, name: admin.name, email: admin.email } });
 });
 
-adminRouter.patch('/account', (req, res) => {
+adminRouter.patch('/account', async (req, res) => {
   const admin = req.admin!;
   const input = accountSchema.parse(req.body ?? {});
-  const duplicate = db.prepare('SELECT id FROM admin_users WHERE email = ? COLLATE NOCASE AND id <> ?').get(input.email, admin.id) as { id: number } | undefined;
+  const duplicate = await get<{ id: number }>('SELECT id FROM admin_users WHERE email = ? COLLATE NOCASE AND id <> ?', [input.email, admin.id]);
   if (duplicate) {
     res.status(409).json({ error: 'Cette adresse e-mail est déjà utilisée.' });
     return;
   }
-  db.prepare('UPDATE admin_users SET name = ?, email = ?, updated_at = ? WHERE id = ?').run(input.name, input.email, new Date().toISOString(), admin.id);
+  await run('UPDATE admin_users SET name = ?, email = ?, updated_at = ? WHERE id = ?', [input.name, input.email, new Date().toISOString(), admin.id]);
   res.json({ user: { id: admin.id, name: input.name, email: input.email } });
 });
 
-adminRouter.post('/password', (req, res) => {
+adminRouter.post('/password', async (req, res) => {
   const admin = req.admin!;
   const input = passwordSchema.parse(req.body ?? {});
-  const row = getAdminById(admin.id);
+  const row = await getAdminById(admin.id);
   if (!row || !verifyPassword(input.currentPassword, row.password_hash)) {
     res.status(400).json({ error: 'Le mot de passe actuel est incorrect.' });
     return;
@@ -54,36 +54,36 @@ adminRouter.post('/password', (req, res) => {
     res.status(400).json({ error: 'Choisissez un mot de passe différent de l’actuel.' });
     return;
   }
-  db.prepare('UPDATE admin_users SET password_hash = ?, updated_at = ? WHERE id = ?').run(hashPassword(input.newPassword), new Date().toISOString(), admin.id);
-  db.prepare('DELETE FROM admin_sessions WHERE admin_id = ? AND token_hash <> ?').run(admin.id, admin.sessionHash);
+  await run('UPDATE admin_users SET password_hash = ?, updated_at = ? WHERE id = ?', [hashPassword(input.newPassword), new Date().toISOString(), admin.id]);
+  await run('DELETE FROM admin_sessions WHERE admin_id = ? AND token_hash <> ?', [admin.id, admin.sessionHash]);
   res.json({ ok: true });
 });
 
-adminRouter.post('/sessions/revoke-others', (req, res) => {
+adminRouter.post('/sessions/revoke-others', async (req, res) => {
   const admin = req.admin!;
-  const result = db.prepare('DELETE FROM admin_sessions WHERE admin_id = ? AND token_hash <> ?').run(admin.id, admin.sessionHash);
-  res.json({ ok: true, revoked: Number(result.changes) });
+  const result = await run('DELETE FROM admin_sessions WHERE admin_id = ? AND token_hash <> ?', [admin.id, admin.sessionHash]);
+  res.json({ ok: true, revoked: result.changes });
 });
 
-adminRouter.get('/pulse', (_req, res) => {
+adminRouter.get('/pulse', async (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  res.json(getPulse());
+  res.json(await getPulse());
 });
 
-adminRouter.get('/overview', (req, res) => {
+adminRouter.get('/overview', async (req, res) => {
   const { days } = overviewQuerySchema.parse(req.query);
   res.setHeader('Cache-Control', 'no-store');
-  res.json(getOverview(days));
+  res.json(await getOverview(days));
 });
 
-adminRouter.get('/visitors', (req, res) => {
+adminRouter.get('/visitors', async (req, res) => {
   const query = visitorListQuerySchema.parse(req.query);
   res.setHeader('Cache-Control', 'no-store');
-  res.json(listVisitors(query));
+  res.json(await listVisitors(query));
 });
 
-adminRouter.get('/visitors/export', (_req, res) => {
-  const csv = exportVisitorsCsv();
+adminRouter.get('/visitors/export', async (_req, res) => {
+  const csv = await exportVisitorsCsv();
   const date = new Date().toISOString().slice(0, 10);
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="visiteurs-${date}.csv"`);
@@ -91,8 +91,8 @@ adminRouter.get('/visitors/export', (_req, res) => {
   res.send(csv);
 });
 
-adminRouter.get('/visitors/:id', (req, res) => {
-  const detail = getVisitorDetail(req.params.id);
+adminRouter.get('/visitors/:id', async (req, res) => {
+  const detail = await getVisitorDetail(req.params.id);
   if (!detail) {
     res.status(404).json({ error: 'Visiteur introuvable.' });
     return;
@@ -101,18 +101,18 @@ adminRouter.get('/visitors/:id', (req, res) => {
   res.json(detail);
 });
 
-adminRouter.patch('/visitors/:id', (req, res) => {
+adminRouter.patch('/visitors/:id', async (req, res) => {
   const input = visitorNoteSchema.parse(req.body ?? {});
-  const result = db.prepare('UPDATE visitors SET note = ? WHERE id = ?').run(input.note, req.params.id);
-  if (Number(result.changes) === 0) {
+  const result = await run('UPDATE visitors SET note = ? WHERE id = ?', [input.note, req.params.id]);
+  if (result.changes === 0) {
     res.status(404).json({ error: 'Visiteur introuvable.' });
     return;
   }
   res.json({ ok: true, note: input.note });
 });
 
-adminRouter.delete('/visitors/:id', (req, res) => {
-  const deleted = deleteVisitor(req.params.id);
+adminRouter.delete('/visitors/:id', async (req, res) => {
+  const deleted = await deleteVisitor(req.params.id);
   if (!deleted) {
     res.status(404).json({ error: 'Visiteur introuvable.' });
     return;
@@ -120,14 +120,14 @@ adminRouter.delete('/visitors/:id', (req, res) => {
   res.status(204).end();
 });
 
-adminRouter.get('/messages', (req, res) => {
+adminRouter.get('/messages', async (req, res) => {
   const query = messageListQuerySchema.parse(req.query);
   res.setHeader('Cache-Control', 'no-store');
-  res.json(listMessages(query));
+  res.json(await listMessages(query));
 });
 
-adminRouter.get('/messages/export', (_req, res) => {
-  const csv = exportMessagesCsv();
+adminRouter.get('/messages/export', async (_req, res) => {
+  const csv = await exportMessagesCsv();
   const date = new Date().toISOString().slice(0, 10);
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="messages-${date}.csv"`);
@@ -135,13 +135,13 @@ adminRouter.get('/messages/export', (_req, res) => {
   res.send(csv);
 });
 
-adminRouter.get('/messages/:id', (req, res) => {
+adminRouter.get('/messages/:id', async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) {
     res.status(400).json({ error: 'Identifiant invalide.' });
     return;
   }
-  const row = getMessageDbRow(id);
+  const row = await getMessageDbRow(id);
   if (!row) {
     res.status(404).json({ error: 'Message introuvable.' });
     return;
@@ -150,13 +150,13 @@ adminRouter.get('/messages/:id', (req, res) => {
   res.json(mapMessage(row));
 });
 
-adminRouter.patch('/messages/:id', (req, res) => {
+adminRouter.patch('/messages/:id', async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) {
     res.status(400).json({ error: 'Identifiant invalide.' });
     return;
   }
-  const existing = getMessageDbRow(id);
+  const existing = await getMessageDbRow(id);
   if (!existing) {
     res.status(404).json({ error: 'Message introuvable.' });
     return;
@@ -164,35 +164,35 @@ adminRouter.patch('/messages/:id', (req, res) => {
   const { status } = messageUpdateSchema.parse(req.body ?? {});
   const now = new Date().toISOString();
   if (status === 'new') {
-    db.prepare("UPDATE messages SET status = 'new', read_at = NULL, replied_at = NULL WHERE id = ?").run(id);
+    await run("UPDATE messages SET status = 'new', read_at = NULL, replied_at = NULL WHERE id = ?", [id]);
   } else if (status === 'read') {
-    db.prepare("UPDATE messages SET status = 'read', read_at = COALESCE(read_at, ?) WHERE id = ?").run(now, id);
+    await run("UPDATE messages SET status = 'read', read_at = COALESCE(read_at, ?) WHERE id = ?", [now, id]);
   } else if (status === 'replied') {
-    db.prepare("UPDATE messages SET status = 'replied', read_at = COALESCE(read_at, ?), replied_at = COALESCE(replied_at, ?) WHERE id = ?").run(now, now, id);
+    await run("UPDATE messages SET status = 'replied', read_at = COALESCE(read_at, ?), replied_at = COALESCE(replied_at, ?) WHERE id = ?", [now, now, id]);
   } else {
-    db.prepare("UPDATE messages SET status = 'archived' WHERE id = ?").run(id);
+    await run("UPDATE messages SET status = 'archived' WHERE id = ?", [id]);
   }
-  const updated = getMessageDbRow(id);
+  const updated = await getMessageDbRow(id);
   res.json(updated ? mapMessage(updated) : null);
 });
 
-adminRouter.delete('/messages/:id', (req, res) => {
+adminRouter.delete('/messages/:id', async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) {
     res.status(400).json({ error: 'Identifiant invalide.' });
     return;
   }
-  const result = db.prepare('DELETE FROM messages WHERE id = ?').run(id);
-  if (Number(result.changes) === 0) {
+  const result = await run('DELETE FROM messages WHERE id = ?', [id]);
+  if (result.changes === 0) {
     res.status(404).json({ error: 'Message introuvable.' });
     return;
   }
   res.status(204).end();
 });
 
-adminRouter.post('/maintenance/purge', (req, res) => {
+adminRouter.post('/maintenance/purge', async (req, res) => {
   const { days } = purgeSchema.parse(req.body ?? {});
-  const deleted = purgeOldData(days);
+  const deleted = await purgeOldData(days);
   res.json({ ok: true, days, deleted });
 });
 

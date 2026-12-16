@@ -1,7 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import { config } from './config';
 import { hashPassword, sha256, verifyPassword, randomToken } from './crypto';
-import { db, getAdminByEmail, getAdminById } from './db';
+import { get, getAdminByEmail, getAdminById, run } from './db';
 import { adminCookieOptions, getCookie, requestIpHash } from './request';
 import type { AdminUser } from '../shared/types';
 
@@ -60,31 +60,31 @@ export function clearLoginFailures(key: string): void {
   loginFailures.delete(key);
 }
 
-export function verifyAdminCredentials(email: string, password: string): AdminUser | null {
-  const admin = getAdminByEmail(email);
+export async function verifyAdminCredentials(email: string, password: string): Promise<AdminUser | null> {
+  const admin = await getAdminByEmail(email);
   const valid = verifyPassword(password, admin?.password_hash ?? DUMMY_HASH);
   if (!admin || !valid) return null;
-  return { id: admin.id, name: admin.name, email: admin.email };
+  return { id: Number(admin.id), name: admin.name, email: admin.email };
 }
 
 /* ----------------------------- Sessions ----------------------------- */
 
-export function createAdminSession(adminId: number, req: Request): string {
+export async function createAdminSession(adminId: number, req: Request): Promise<string> {
   const token = randomToken(32);
   const hash = sha256(token);
   const now = Date.now();
   const createdAt = new Date(now).toISOString();
   const expiresAt = new Date(now + config.sessionTtlMs).toISOString();
   const ua = String(req.headers['user-agent'] || '').slice(0, 300);
-  db.prepare('DELETE FROM admin_sessions WHERE expires_at < ?').run(createdAt);
-  db.prepare('INSERT INTO admin_sessions (token_hash, admin_id, created_at, expires_at, user_agent, ip_hash) VALUES (?, ?, ?, ?, ?, ?)').run(
+  await run('DELETE FROM admin_sessions WHERE expires_at < ?', [createdAt]);
+  await run('INSERT INTO admin_sessions (token_hash, admin_id, created_at, expires_at, user_agent, ip_hash) VALUES (?, ?, ?, ?, ?, ?)', [
     hash,
     adminId,
     createdAt,
     expiresAt,
     ua,
-    requestIpHash(req)
-  );
+    requestIpHash(req),
+  ]);
   return token;
 }
 
@@ -96,32 +96,31 @@ export function clearAdminCookie(req: Request, res: Response): void {
   res.clearCookie(config.adminCookie, { ...adminCookieOptions(req, 0), maxAge: undefined });
 }
 
-export function getSessionFromRequest(req: Request): AdminSessionInfo | null {
+export async function getSessionFromRequest(req: Request): Promise<AdminSessionInfo | null> {
   const token = getCookie(req, config.adminCookie);
   if (!token || token.length > 200) return null;
   const hash = sha256(token);
-  const row = db
-    .prepare(
-      `SELECT s.token_hash, s.expires_at, u.id, u.name, u.email
-       FROM admin_sessions s JOIN admin_users u ON u.id = s.admin_id
-       WHERE s.token_hash = ?`
-    )
-    .get(hash) as { token_hash: string; expires_at: string; id: number; name: string; email: string } | undefined;
+  const row = await get<{ token_hash: string; expires_at: string; id: number; name: string; email: string }>(
+    `SELECT s.token_hash, s.expires_at, u.id, u.name, u.email
+     FROM admin_sessions s JOIN admin_users u ON u.id = s.admin_id
+     WHERE s.token_hash = ?`,
+    [hash]
+  );
   if (!row) return null;
   if (Date.parse(row.expires_at) <= Date.now()) {
-    db.prepare('DELETE FROM admin_sessions WHERE token_hash = ?').run(hash);
+    await run('DELETE FROM admin_sessions WHERE token_hash = ?', [hash]);
     return null;
   }
-  return { id: row.id, name: row.name, email: row.email, sessionHash: row.token_hash };
+  return { id: Number(row.id), name: row.name, email: row.email, sessionHash: row.token_hash };
 }
 
-export function destroySessionByToken(req: Request): void {
+export async function destroySessionByToken(req: Request): Promise<void> {
   const token = getCookie(req, config.adminCookie);
-  if (token) db.prepare('DELETE FROM admin_sessions WHERE token_hash = ?').run(sha256(token));
+  if (token) await run('DELETE FROM admin_sessions WHERE token_hash = ?', [sha256(token)]);
 }
 
-export function requireAdmin(req: Request, res: Response, next: NextFunction): void {
-  const admin = getSessionFromRequest(req);
+export async function requireAdmin(req: Request, res: Response, next: NextFunction): Promise<void> {
+  const admin = await getSessionFromRequest(req);
   if (!admin) {
     res.status(401).json({ error: 'Authentification requise.' });
     return;

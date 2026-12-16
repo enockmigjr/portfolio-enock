@@ -115,6 +115,8 @@ const child = spawn(process.execPath, [distEntry], {
     ...process.env,
     PORT: String(PORT),
     DATABASE_PATH: DB_PATH,
+    TURSO_DATABASE_URL: '',
+    TURSO_AUTH_TOKEN: '',
     ADMIN_EMAIL,
     ADMIN_PASSWORD,
     ANALYTICS_SALT: 'sel-de-test-api-2027',

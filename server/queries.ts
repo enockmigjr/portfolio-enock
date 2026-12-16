@@ -1,5 +1,5 @@
 import { config } from './config';
-import { db, getMessageDbRow, getVisitorDbRow, mapMessage, mapVisitor } from './db';
+import { all, get, getMessageDbRow, getVisitorDbRow, mapMessage, mapVisitor, type MessageDbRow, type SqlArgs, type VisitorDbRow } from './db';
 import type {
   LiveVisitor,
   MessageListResponse,
@@ -15,42 +15,6 @@ import type {
 } from '../shared/types';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-interface VisitorDbRow {
-  id: string;
-  first_seen: string;
-  last_seen: string;
-  name: string;
-  email: string;
-  company: string;
-  identified_at: string | null;
-  note: string;
-  country: string;
-  city: string;
-  timezone: string;
-  language: string;
-  device: string;
-  browser: string;
-  os: string;
-  referrer: string;
-  source: string;
-  visits_count: number;
-  pageviews_count: number;
-}
-
-interface MessageDbRow {
-  id: number;
-  visitor_id: string | null;
-  name: string;
-  email: string;
-  company: string;
-  subject: string;
-  message: string;
-  status: string;
-  created_at: string;
-  read_at: string | null;
-  replied_at: string | null;
-}
 
 interface VisitDbRow {
   id: string;
@@ -88,27 +52,19 @@ function escapeLike(value: string): string {
   return value.replace(/[\\%_]/g, '\\$&');
 }
 
-function countRows(sql: string, ...params: Array<string | number>): number {
-  const row = db.prepare(sql).get(...params) as { c: number } | undefined;
+async function countRows(sql: string, args: SqlArgs = []): Promise<number> {
+  const row = await get<{ c: number }>(sql, args);
   return row ? Number(row.c) : 0;
 }
 
-export function countLiveVisitors(nowMs = Date.now()): number {
+export async function countLiveVisitors(nowMs = Date.now()): Promise<number> {
   const cutoff = new Date(nowMs - config.liveWindowMs).toISOString();
-  return countRows('SELECT COUNT(DISTINCT visitor_id) AS c FROM visits WHERE last_seen >= ?', cutoff);
+  return countRows('SELECT COUNT(DISTINCT visitor_id) AS c FROM visits WHERE last_seen >= ?', [cutoff]);
 }
 
-export function getLiveVisitors(nowMs = Date.now()): LiveVisitor[] {
+export async function getLiveVisitors(nowMs = Date.now()): Promise<LiveVisitor[]> {
   const cutoff = new Date(nowMs - config.liveWindowMs).toISOString();
-  const rows = db
-    .prepare(
-      `SELECT s.id AS session_id, s.visitor_id, s.exit_page, s.city, s.country, s.device, s.source, s.last_seen, v.name, v.email
-       FROM visits s JOIN visitors v ON v.id = s.visitor_id
-       WHERE s.last_seen >= ?
-       ORDER BY s.last_seen DESC
-       LIMIT 60`
-    )
-    .all(cutoff) as Array<{
+  const rows = await all<{
     session_id: string;
     visitor_id: string;
     exit_page: string;
@@ -119,7 +75,14 @@ export function getLiveVisitors(nowMs = Date.now()): LiveVisitor[] {
     last_seen: string;
     name: string;
     email: string;
-  }>;
+  }>(
+    `SELECT s.id AS session_id, s.visitor_id, s.exit_page, s.city, s.country, s.device, s.source, s.last_seen, v.name, v.email
+     FROM visits s JOIN visitors v ON v.id = s.visitor_id
+     WHERE s.last_seen >= ?
+     ORDER BY s.last_seen DESC
+     LIMIT 60`,
+    [cutoff]
+  );
 
   const seen = new Set<string>();
   const result: LiveVisitor[] = [];
@@ -151,11 +114,11 @@ export interface VisitorListOptions {
   limit: number;
 }
 
-export function listVisitors(options: VisitorListOptions): VisitorListResponse {
+export async function listVisitors(options: VisitorListOptions): Promise<VisitorListResponse> {
   const now = Date.now();
   const cutoff = new Date(now - options.period * DAY_MS).toISOString();
   const where: string[] = ['v.last_seen >= ?'];
-  const params: Array<string | number> = [cutoff];
+  const params: SqlArgs = [cutoff];
 
   if (options.status === 'identified') where.push("v.email <> ''");
   if (options.status === 'anonymous') where.push("v.email = ''");
@@ -170,49 +133,55 @@ export function listVisitors(options: VisitorListOptions): VisitorListResponse {
   }
 
   const whereSql = `WHERE ${where.join(' AND ')}`;
-  const total = countRows(`SELECT COUNT(*) AS c FROM visitors v ${whereSql}`, ...params);
   const offset = (options.page - 1) * options.limit;
-  const rows = db
-    .prepare(`SELECT v.* FROM visitors v ${whereSql} ORDER BY v.last_seen DESC LIMIT ? OFFSET ?`)
-    .all(...params, options.limit, offset) as unknown as VisitorDbRow[];
+  const [total, rows, liveCount] = await Promise.all([
+    countRows(`SELECT COUNT(*) AS c FROM visitors v ${whereSql}`, params),
+    all<VisitorDbRow>(`SELECT v.* FROM visitors v ${whereSql} ORDER BY v.last_seen DESC LIMIT ? OFFSET ?`, [...params, options.limit, offset]),
+    countLiveVisitors(now),
+  ]);
 
   return {
     items: rows.map((row) => mapVisitor(row, now)),
     total,
     page: options.page,
     limit: options.limit,
-    liveCount: countLiveVisitors(now),
+    liveCount,
   };
 }
 
-export function getRecentVisitors(limit = 5, nowMs = Date.now()): VisitorRow[] {
-  const rows = db.prepare('SELECT * FROM visitors ORDER BY last_seen DESC LIMIT ?').all(limit) as unknown as VisitorDbRow[];
+export async function getRecentVisitors(limit = 5, nowMs = Date.now()): Promise<VisitorRow[]> {
+  const rows = await all<VisitorDbRow>('SELECT * FROM visitors ORDER BY last_seen DESC LIMIT ?', [limit]);
   return rows.map((row) => mapVisitor(row, nowMs));
 }
 
-export function getVisitorsForExport(): VisitorRow[] {
+export async function getVisitorsForExport(): Promise<VisitorRow[]> {
   const now = Date.now();
-  const rows = db.prepare('SELECT * FROM visitors ORDER BY last_seen DESC').all() as unknown as VisitorDbRow[];
+  const rows = await all<VisitorDbRow>('SELECT * FROM visitors ORDER BY last_seen DESC');
   return rows.map((row) => mapVisitor(row, now));
 }
 
-export function getVisitorDetail(id: string): VisitorDetail | null {
-  const visitorRow = getVisitorDbRow(id) as unknown as VisitorDbRow | undefined;
+export async function getVisitorDetail(id: string): Promise<VisitorDetail | null> {
+  const visitorRow = await getVisitorDbRow(id);
   if (!visitorRow) return null;
   const now = Date.now();
   const base = mapVisitor(visitorRow, now);
 
-  const visitRows = db.prepare('SELECT * FROM visits WHERE visitor_id = ? ORDER BY started_at DESC').all(id) as unknown as VisitDbRow[];
-  const pageviewRows = db.prepare('SELECT * FROM pageviews WHERE visitor_id = ? ORDER BY created_at ASC, id ASC').all(id) as unknown as PageviewDbRow[];
+  const [visitRows, pageviewRows, eventRows, messageRows] = await Promise.all([
+    all<VisitDbRow>('SELECT * FROM visits WHERE visitor_id = ? ORDER BY started_at DESC', [id]),
+    all<PageviewDbRow>('SELECT * FROM pageviews WHERE visitor_id = ? ORDER BY created_at ASC, id ASC', [id]),
+    all<{ id: number; type: string; label: string; path: string; created_at: string }>('SELECT id, type, label, path, created_at FROM events WHERE visitor_id = ? ORDER BY created_at DESC LIMIT 100', [id]),
+    all<MessageDbRow>('SELECT * FROM messages WHERE visitor_id = ? ORDER BY created_at DESC', [id]),
+  ]);
+
   const pageviewsByVisit = new Map<string, PageviewRow[]>();
   for (const row of pageviewRows) {
     const list = pageviewsByVisit.get(row.visit_id) ?? [];
     list.push({
-      id: row.id,
+      id: Number(row.id),
       visitId: row.visit_id,
       path: row.path,
       title: row.title,
-      durationSeconds: row.duration_seconds,
+      durationSeconds: Number(row.duration_seconds),
       createdAt: row.created_at,
     });
     pageviewsByVisit.set(row.visit_id, list);
@@ -222,10 +191,10 @@ export function getVisitorDetail(id: string): VisitorDetail | null {
     id: row.id,
     startedAt: row.started_at,
     lastSeen: row.last_seen,
-    durationSeconds: row.duration_seconds,
+    durationSeconds: Number(row.duration_seconds),
     landingPage: row.landing_page,
     exitPage: row.exit_page,
-    pageviewsCount: row.pageviews_count,
+    pageviewsCount: Number(row.pageviews_count),
     source: row.source,
     medium: row.medium,
     campaign: row.campaign,
@@ -240,12 +209,7 @@ export function getVisitorDetail(id: string): VisitorDetail | null {
     pageviews: pageviewsByVisit.get(row.id) ?? [],
   }));
 
-  const eventRows = db
-    .prepare('SELECT id, type, label, path, created_at FROM events WHERE visitor_id = ? ORDER BY created_at DESC LIMIT 100')
-    .all(id) as Array<{ id: number; type: string; label: string; path: string; created_at: string }>;
-  const events: VisitorEvent[] = eventRows.map((row) => ({ id: row.id, type: row.type, label: row.label, path: row.path, createdAt: row.created_at }));
-
-  const messageRows = db.prepare('SELECT * FROM messages WHERE visitor_id = ? ORDER BY created_at DESC').all(id) as unknown as MessageDbRow[];
+  const events: VisitorEvent[] = eventRows.map((row) => ({ id: Number(row.id), type: row.type, label: row.label, path: row.path, createdAt: row.created_at }));
 
   return {
     ...base,
@@ -262,8 +226,8 @@ export interface MessageListOptions {
   limit: number;
 }
 
-function getMessageCounts(): Record<'all' | MessageStatus, number> {
-  const rows = db.prepare('SELECT status, COUNT(*) AS c FROM messages GROUP BY status').all() as Array<{ status: string; c: number }>;
+async function getMessageCounts(): Promise<Record<'all' | MessageStatus, number>> {
+  const rows = await all<{ status: string; c: number }>('SELECT status, COUNT(*) AS c FROM messages GROUP BY status');
   const counts: Record<'all' | MessageStatus, number> = { all: 0, new: 0, read: 0, replied: 0, archived: 0 };
   for (const row of rows) {
     const count = Number(row.c);
@@ -275,9 +239,9 @@ function getMessageCounts(): Record<'all' | MessageStatus, number> {
   return counts;
 }
 
-export function listMessages(options: MessageListOptions): MessageListResponse {
+export async function listMessages(options: MessageListOptions): Promise<MessageListResponse> {
   const where: string[] = [];
-  const params: Array<string | number> = [];
+  const params: SqlArgs = [];
   if (options.status !== 'all') {
     where.push('status = ?');
     params.push(options.status);
@@ -289,23 +253,25 @@ export function listMessages(options: MessageListOptions): MessageListResponse {
     params.push(pattern, pattern, pattern, pattern, pattern);
   }
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
-  const total = countRows(`SELECT COUNT(*) AS c FROM messages ${whereSql}`, ...params);
   const offset = (options.page - 1) * options.limit;
-  const rows = db
-    .prepare(`SELECT * FROM messages ${whereSql} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`)
-    .all(...params, options.limit, offset) as unknown as MessageDbRow[];
-  return { items: rows.map((row) => mapMessage(row)), total, page: options.page, limit: options.limit, counts: getMessageCounts() };
+  const [total, rows, counts] = await Promise.all([
+    countRows(`SELECT COUNT(*) AS c FROM messages ${whereSql}`, params),
+    all<MessageDbRow>(`SELECT * FROM messages ${whereSql} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`, [...params, options.limit, offset]),
+    getMessageCounts(),
+  ]);
+  return { items: rows.map((row) => mapMessage(row)), total, page: options.page, limit: options.limit, counts };
 }
 
-export function getUnreadMessages(): number {
+export async function getUnreadMessages(): Promise<number> {
   return countRows("SELECT COUNT(*) AS c FROM messages WHERE status = 'new'");
 }
 
-export function getRecentMessages(limit = 4): MessageRow[] {
-  const rows = db.prepare('SELECT * FROM messages ORDER BY created_at DESC, id DESC LIMIT ?').all(limit) as unknown as MessageDbRow[];
+export async function getRecentMessages(limit = 4): Promise<MessageRow[]> {
+  const rows = await all<MessageDbRow>('SELECT * FROM messages ORDER BY created_at DESC, id DESC LIMIT ?', [limit]);
   return rows.map((row) => mapMessage(row));
 }
 
+export { getMessageDbRow, getVisitorDbRow };
 interface PeriodStats {
   visitors: number;
   sessions: number;
@@ -314,35 +280,51 @@ interface PeriodStats {
   avgDurationSeconds: number;
 }
 
-function getPeriodStats(startIso: string, endIso?: string): PeriodStats {
+async function getPeriodStats(startIso: string, endIso?: string): Promise<PeriodStats> {
   const range = endIso ? '>= ? AND started_at < ?' : '>= ?';
   const rangeCreated = endIso ? '>= ? AND created_at < ?' : '>= ?';
-  const args = endIso ? [startIso, endIso] : [startIso];
-  const visitors = countRows(`SELECT COUNT(DISTINCT visitor_id) AS c FROM visits WHERE started_at ${range}`, ...args);
-  const sessions = countRows(`SELECT COUNT(*) AS c FROM visits WHERE started_at ${range}`, ...args);
-  const pageviews = countRows(`SELECT COUNT(*) AS c FROM pageviews WHERE created_at ${rangeCreated}`, ...args);
-  const messages = countRows(`SELECT COUNT(*) AS c FROM messages WHERE created_at ${rangeCreated}`, ...args);
-  const avgRow = db.prepare(`SELECT COALESCE(AVG(duration_seconds), 0) AS a FROM visits WHERE started_at ${range}`).get(...args) as { a: number };
-  return { visitors, sessions, pageviews, messages, avgDurationSeconds: Math.round(Number(avgRow.a) || 0) };
+  const args: SqlArgs = endIso ? [startIso, endIso] : [startIso];
+  const [visitors, sessions, pageviews, messages, avgRow] = await Promise.all([
+    countRows(`SELECT COUNT(DISTINCT visitor_id) AS c FROM visits WHERE started_at ${range}`, args),
+    countRows(`SELECT COUNT(*) AS c FROM visits WHERE started_at ${range}`, args),
+    countRows(`SELECT COUNT(*) AS c FROM pageviews WHERE created_at ${rangeCreated}`, args),
+    countRows(`SELECT COUNT(*) AS c FROM messages WHERE created_at ${rangeCreated}`, args),
+    get<{ a: number }>(`SELECT COALESCE(AVG(duration_seconds), 0) AS a FROM visits WHERE started_at ${range}`, args),
+  ]);
+  return { visitors, sessions, pageviews, messages, avgDurationSeconds: Math.round(Number(avgRow?.a) || 0) };
 }
 
 const dayFormatter = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 
-export function getOverview(days: number): OverviewData {
+export async function getOverview(days: number): Promise<OverviewData> {
   const nowMs = Date.now();
   const sinceIso = new Date(nowMs - days * DAY_MS).toISOString();
   const prevSinceIso = new Date(nowMs - days * 2 * DAY_MS).toISOString();
-
-  const current = getPeriodStats(sinceIso);
-  const previous = getPeriodStats(prevSinceIso, sinceIso);
-
   const seriesStart = new Date(Date.UTC(new Date(nowMs).getUTCFullYear(), new Date(nowMs).getUTCMonth(), new Date(nowMs).getUTCDate() - (days - 1))).toISOString();
-  const visitDays = db
-    .prepare("SELECT substr(started_at, 1, 10) AS day, COUNT(*) AS sessions, COUNT(DISTINCT visitor_id) AS visitors FROM visits WHERE started_at >= ? GROUP BY day")
-    .all(seriesStart) as Array<{ day: string; sessions: number; visitors: number }>;
-  const pageviewDays = db
-    .prepare('SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS c FROM pageviews WHERE created_at >= ? GROUP BY day')
-    .all(seriesStart) as Array<{ day: string; c: number }>;
+
+  const [current, previous, visitDays, pageviewDays, sourceRows, pageRows, deviceRows, locationRows, liveVisitors, liveCount, recentVisitors, recentMessages, unreadMessages] =
+    await Promise.all([
+      getPeriodStats(sinceIso),
+      getPeriodStats(prevSinceIso, sinceIso),
+      all<{ day: string; sessions: number; visitors: number }>(
+        'SELECT substr(started_at, 1, 10) AS day, COUNT(*) AS sessions, COUNT(DISTINCT visitor_id) AS visitors FROM visits WHERE started_at >= ? GROUP BY day',
+        [seriesStart]
+      ),
+      all<{ day: string; c: number }>('SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS c FROM pageviews WHERE created_at >= ? GROUP BY day', [seriesStart]),
+      all<{ label: string; count: number }>('SELECT source AS label, COUNT(*) AS count FROM visits WHERE started_at >= ? GROUP BY source ORDER BY count DESC LIMIT 6', [sinceIso]),
+      all<{ label: string; count: number }>('SELECT path AS label, COUNT(*) AS count FROM pageviews WHERE created_at >= ? GROUP BY path ORDER BY count DESC LIMIT 6', [sinceIso]),
+      all<{ label: string; count: number }>("SELECT CASE WHEN device <> '' THEN device ELSE 'Inconnu' END AS label, COUNT(*) AS count FROM visits WHERE started_at >= ? GROUP BY label ORDER BY count DESC LIMIT 6", [sinceIso]),
+      all<{ label: string; count: number }>(
+        `SELECT CASE WHEN city <> '' AND country <> '' THEN city || ', ' || country WHEN country <> '' THEN country ELSE city END AS label, COUNT(*) AS count
+         FROM visits WHERE started_at >= ? AND (city <> '' OR country <> '') GROUP BY label ORDER BY count DESC LIMIT 6`,
+        [sinceIso]
+      ),
+      getLiveVisitors(nowMs),
+      countLiveVisitors(nowMs),
+      getRecentVisitors(5, nowMs),
+      getRecentMessages(4),
+      getUnreadMessages(),
+    ]);
 
   const visitMap = new Map(visitDays.map((row) => [row.day, row]));
   const pvMap = new Map(pageviewDays.map((row) => [row.day, Number(row.c)]));
@@ -360,38 +342,10 @@ export function getOverview(days: number): OverviewData {
     });
   }
 
-  const sources = (
-    db.prepare('SELECT source AS label, COUNT(*) AS count FROM visits WHERE started_at >= ? GROUP BY source ORDER BY count DESC LIMIT 6').all(sinceIso) as Array<{
-      label: string;
-      count: number;
-    }>
-  ).map((row) => ({ label: row.label || 'Direct', count: Number(row.count) }));
-
-  const pages = (
-    db.prepare('SELECT path AS label, COUNT(*) AS count FROM pageviews WHERE created_at >= ? GROUP BY path ORDER BY count DESC LIMIT 6').all(sinceIso) as Array<{
-      label: string;
-      count: number;
-    }>
-  ).map((row) => ({ label: row.label || '/', count: Number(row.count) }));
-
-  const devices = (
-    db.prepare("SELECT CASE WHEN device <> '' THEN device ELSE 'Inconnu' END AS label, COUNT(*) AS count FROM visits WHERE started_at >= ? GROUP BY label ORDER BY count DESC LIMIT 6").all(sinceIso) as Array<{
-      label: string;
-      count: number;
-    }>
-  ).map((row) => ({ label: row.label, count: Number(row.count) }));
-
-  const locations = (
-    db
-      .prepare(
-        `SELECT CASE WHEN city <> '' AND country <> '' THEN city || ', ' || country WHEN country <> '' THEN country ELSE city END AS label, COUNT(*) AS count
-         FROM visits WHERE started_at >= ? AND (city <> '' OR country <> '') GROUP BY label ORDER BY count DESC LIMIT 6`
-      )
-      .all(sinceIso) as Array<{ label: string; count: number }>
-  ).map((row) => ({ label: row.label, count: Number(row.count) }));
-
-  const liveVisitors = getLiveVisitors(nowMs);
-  const liveCount = countLiveVisitors(nowMs);
+  const sources = sourceRows.map((row) => ({ label: row.label || 'Direct', count: Number(row.count) }));
+  const pages = pageRows.map((row) => ({ label: row.label || '/', count: Number(row.count) }));
+  const devices = deviceRows.map((row) => ({ label: row.label, count: Number(row.count) }));
+  const locations = locationRows.map((row) => ({ label: row.label, count: Number(row.count) }));
 
   return {
     periodDays: days,
@@ -416,20 +370,21 @@ export function getOverview(days: number): OverviewData {
     devices,
     locations,
     live: { count: liveCount, visitors: liveVisitors },
-    recentVisitors: getRecentVisitors(5, nowMs),
-    recentMessages: getRecentMessages(4),
-    unreadMessages: getUnreadMessages(),
+    recentVisitors,
+    recentMessages,
+    unreadMessages,
   };
 }
 
-export function getPulse(): PulseData {
+export async function getPulse(): Promise<PulseData> {
   const now = new Date();
   const startOfDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toISOString();
-  return {
-    live: countLiveVisitors(now.getTime()),
-    unreadMessages: getUnreadMessages(),
-    newMessagesToday: countRows('SELECT COUNT(*) AS c FROM messages WHERE created_at >= ?', startOfDay),
-  };
+  const [live, unreadMessages, newMessagesToday] = await Promise.all([
+    countLiveVisitors(now.getTime()),
+    getUnreadMessages(),
+    countRows('SELECT COUNT(*) AS c FROM messages WHERE created_at >= ?', [startOfDay]),
+  ]);
+  return { live, unreadMessages, newMessagesToday };
 }
 
 /* ----------------------------- Export CSV ----------------------------- */
@@ -448,8 +403,8 @@ function toCsv(headers: string[], rows: unknown[][]): string {
 
 const STATUS_LABELS: Record<MessageStatus, string> = { new: 'Nouveau', read: 'Lu', replied: 'Répondu', archived: 'Archivé' };
 
-export function exportVisitorsCsv(): string {
-  const visitors = getVisitorsForExport();
+export async function exportVisitorsCsv(): Promise<string> {
+  const visitors = await getVisitorsForExport();
   return toCsv(
     [
       'ID visiteur',
@@ -494,12 +449,12 @@ export function exportVisitorsCsv(): string {
   );
 }
 
-export function exportMessagesCsv(): string {
-  const rows = db.prepare('SELECT * FROM messages ORDER BY created_at DESC, id DESC').all() as unknown as MessageDbRow[];
+export async function exportMessagesCsv(): Promise<string> {
+  const rows = await all<MessageDbRow>('SELECT * FROM messages ORDER BY created_at DESC, id DESC');
   return toCsv(
     ['ID', 'Statut', 'Nom', 'Email', 'Entreprise', 'Sujet', 'Message', 'Reçu le', 'Lu le', 'Répondu le'],
     rows.map((row) => [
-      row.id,
+      Number(row.id),
       STATUS_LABELS[(row.status as MessageStatus) || 'new'] || row.status,
       row.name,
       row.email,
@@ -512,5 +467,3 @@ export function exportMessagesCsv(): string {
     ])
   );
 }
-
-export { getMessageDbRow };

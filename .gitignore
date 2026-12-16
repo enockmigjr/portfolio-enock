@@ -3,4 +3,8 @@ dist/
 dist-server/
 data/
 .env
+.env.*
+.turso-token
 *.log
+.vercel
+.turso-db-token

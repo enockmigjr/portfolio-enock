@@ -16,7 +16,7 @@ export const adminAuthRouter = Router();
 
 const UNIFORM_ERROR = 'E-mail ou mot de passe incorrect.';
 
-adminAuthRouter.post('/login', (req, res) => {
+adminAuthRouter.post('/login', async (req, res) => {
   const ipKey = requestIpHash(req);
   const retryAfter = loginRetryAfterSeconds(ipKey);
   if (retryAfter > 0) {
@@ -34,7 +34,7 @@ adminAuthRouter.post('/login', (req, res) => {
     return;
   }
 
-  const admin = verifyAdminCredentials(parsed.data.email, parsed.data.password);
+  const admin = await verifyAdminCredentials(parsed.data.email, parsed.data.password);
   if (!admin) {
     recordLoginFailure(ipKey);
     res.status(401).json({ error: UNIFORM_ERROR });
@@ -42,13 +42,13 @@ adminAuthRouter.post('/login', (req, res) => {
   }
 
   clearLoginFailures(ipKey);
-  const token = createAdminSession(admin.id, req);
+  const token = await createAdminSession(admin.id, req);
   setAdminCookie(req, res, token);
   res.json({ user: admin });
 });
 
-adminAuthRouter.post('/logout', (req, res) => {
-  destroySessionByToken(req);
+adminAuthRouter.post('/logout', async (req, res) => {
+  await destroySessionByToken(req);
   clearAdminCookie(req, res);
   res.status(204).end();
 });

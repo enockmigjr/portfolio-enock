@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { createRateLimiter } from './auth';
-import { db, getPublicContent, transaction } from './db';
+import { getPublicContent, transaction } from './db';
 import { contactSchema, trackEventSchema, trackHeartbeatSchema, trackPageviewSchema, trackSessionSchema } from './schemas';
 import { identifyVisitor, resolveVisitorForContact, trackEvent, trackHeartbeat, trackPageview, trackSession } from './tracking';
 
@@ -20,20 +20,20 @@ const contactLimiter = createRateLimiter({
   message: 'Trop de messages envoyés. Réessayez dans quelques minutes ou écrivez directement par e-mail.',
 });
 
-publicRouter.get('/content', (_req, res) => {
+publicRouter.get('/content', async (_req, res) => {
   res.setHeader('Cache-Control', 'no-store');
-  res.json(getPublicContent());
+  res.json(await getPublicContent());
 });
 
-publicRouter.post('/track/session', trackLimiter, (req, res) => {
+publicRouter.post('/track/session', trackLimiter, async (req, res) => {
   const input = trackSessionSchema.parse(req.body ?? {});
-  const result = trackSession(input, req);
+  const result = await trackSession(input, req);
   res.json(result);
 });
 
-publicRouter.post('/track/pageview', trackLimiter, (req, res) => {
+publicRouter.post('/track/pageview', trackLimiter, async (req, res) => {
   const input = trackPageviewSchema.parse(req.body ?? {});
-  const result = trackPageview(input);
+  const result = await trackPageview(input);
   if (!result) {
     res.status(404).json({ error: 'Session de mesure inconnue.' });
     return;
@@ -41,9 +41,9 @@ publicRouter.post('/track/pageview', trackLimiter, (req, res) => {
   res.json(result);
 });
 
-publicRouter.post('/track/heartbeat', trackLimiter, (req, res) => {
+publicRouter.post('/track/heartbeat', trackLimiter, async (req, res) => {
   const input = trackHeartbeatSchema.parse(req.body ?? {});
-  const ok = trackHeartbeat(input);
+  const ok = await trackHeartbeat(input);
   if (!ok) {
     res.status(404).json({ error: 'Session de mesure inconnue.' });
     return;
@@ -51,9 +51,9 @@ publicRouter.post('/track/heartbeat', trackLimiter, (req, res) => {
   res.status(204).end();
 });
 
-publicRouter.post('/track/event', trackLimiter, (req, res) => {
+publicRouter.post('/track/event', trackLimiter, async (req, res) => {
   const input = trackEventSchema.parse(req.body ?? {});
-  const ok = trackEvent(input);
+  const ok = await trackEvent(input);
   if (!ok) {
     res.status(404).json({ error: 'Visiteur inconnu.' });
     return;
@@ -61,7 +61,7 @@ publicRouter.post('/track/event', trackLimiter, (req, res) => {
   res.status(204).end();
 });
 
-publicRouter.post('/contact', contactLimiter, (req, res) => {
+publicRouter.post('/contact', contactLimiter, async (req, res) => {
   const input = contactSchema.parse(req.body ?? {});
 
   // Champ piège invisible : les robots le remplissent, les humains non.
@@ -73,15 +73,16 @@ publicRouter.post('/contact', contactLimiter, (req, res) => {
   const now = new Date().toISOString();
   const subject = input.subject || 'Nouveau message depuis le portfolio';
 
-  const messageId = transaction(() => {
-    const visitorId = resolveVisitorForContact(input.visitorId, input.email);
+  const messageId = await transaction(async (tx) => {
+    const visitorId = await resolveVisitorForContact(tx, input.visitorId, input.email);
     if (visitorId) {
-      identifyVisitor(visitorId, { name: input.name, email: input.email, company: input.company });
+      await identifyVisitor(tx, visitorId, { name: input.name, email: input.email, company: input.company });
     }
-    const result = db
-      .prepare('INSERT INTO messages (visitor_id, name, email, company, subject, message, status, created_at) VALUES (?, ?, ?, ?, ?, ?, \'new\', ?)')
-      .run(visitorId, input.name, input.email, input.company, subject, input.message, now);
-    return Number(result.lastInsertRowid);
+    const result = await tx.run(
+      "INSERT INTO messages (visitor_id, name, email, company, subject, message, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'new', ?)",
+      [visitorId, input.name, input.email, input.company, subject, input.message, now]
+    );
+    return result.lastInsertRowid;
   });
 
   res.status(201).json({ ok: true, id: messageId });

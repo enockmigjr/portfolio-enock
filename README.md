@@ -1,8 +1,10 @@
-# Enock J. Mignanwande — Portfolio « BIG 2027 »
+# Enock J. Mignanwande — Portfolio BIG 2027
 
 Portfolio créatif **fullstack** et son **back-office d'administration** pour Enock J. Mignanwande, développeur Web et Bureau (fullstack, IA, web, bureau, mobile) basé à Cotonou.
 
-Le site public assume une direction artistique éditoriale afro-futuriste (hero sombre, canvas génératif, marquee acide, cartes chantiers, révélations au scroll, curseur sur mesure) et porte une signature forte : **BIG 2027 — Le prochain chapitre**. Derrière, une application Express + SQLite fournit tout le contenu, la mesure d'audience first-party, la réception des messages et une administration complète.
+**En ligne** : https://portfolio-emj.vercel.app · **Administration** : https://portfolio-emj.vercel.app/admin
+
+Le site public assume une direction artistique éditoriale afro-futuriste (hero sombre, canvas génératif, marquee acide, cartes chantiers, révélations au scroll, curseur sur mesure) et porte une signature forte : **BIG 2027 — Le prochain chapitre**. Derrière, une application Express + libSQL (fichier local en développement, **Turso** en production) fournit tout le contenu, la mesure d'audience first-party, la réception des messages et une administration complète.
 
 ---
 
@@ -57,12 +59,13 @@ Le site public assume une direction artistique éditoriale afro-futuriste (hero 
 | --- | --- |
 | Front-end | Vite 8, React 19, TypeScript, React Router 7, lucide-react |
 | Styles | CSS sur mesure (polices Archivo, Space Grotesk, Instrument Serif, JetBrains Mono via `@fontsource`) |
-| Back-end | Node.js, Express 5, `node:sqlite` (SQLite natif, aucune dépendance native à compiler), zod 4, helmet, compression |
-| Build serveur | tsup (bundle ESM vers `dist-server/`) |
+| Back-end | Node.js 24, Express 5, `@libsql/client` (fichier libSQL local ou Turso en production), zod 4, helmet, compression |
+| Build serveur | tsup (bundles ESM vers `dist-server/` : serveur autonome `index.js` et fonction Vercel `vercel.js`) |
+| Déploiement | Vercel (fonction serverless `api/index.js`) + Turso (base libSQL hébergée) |
 | Outils | tsx, concurrently, TypeScript |
 | Tests | scripts Node natifs (`tests/api.test.mjs`) + Playwright (`playwright-core`, `tests/e2e.test.mjs`) |
 
-Prérequis : **Node.js ≥ 22.13** (testé avec Node 24.18). Aucun service externe n'est requis : la base est un simple fichier SQLite.
+Prérequis : **Node.js 24.x** (testé avec Node 24.18, `engines.node = 24.x`). Aucun service externe n'est requis en local : la base est un fichier libSQL/SQLite (`data/portfolio.db`). En production, la persistance est assurée par Turso.
 
 ---
 
@@ -84,34 +87,38 @@ npm run build
 npm start
 ```
 
-- `npm run build` enchaîne le typecheck, le build Vite (`dist/`) et le bundle serveur (`dist-server/index.js`).
+- `npm run build` enchaîne le typecheck, le build Vite (`dist/`), les bundles serveur (`dist-server/index.js` et `dist-server/vercel.js`) puis `scripts/postbuild.mjs`, qui renomme la coquille Vite en `dist/app-shell.html`.
 - `npm start` lance `node dist-server/index.js` : Express sert l'API, l'administration et le site compilé sur http://localhost:3001.
-- Le serveur crée et peuple automatiquement la base au premier démarrage (`data/portfolio.db`).
+- Au premier démarrage, le serveur crée et peuple automatiquement la base locale (`data/portfolio.db`) : schéma, contenu du CV, compte admin et sel d'analyse.
 
 ---
 
 ## Variables d'environnement
 
-Le serveur charge automatiquement un fichier `.env` à la racine s'il existe (aucun `.env` n'est fourni). Toutes les variables sont optionnelles.
+Le serveur charge automatiquement un fichier `.env` à la racine s'il existe (aucun `.env` n'est fourni). Toutes les variables sont optionnelles en local.
 
 | Variable | Défaut | Rôle |
 | --- | --- | --- |
 | `PORT` | `3001` | Port HTTP du serveur Express. |
-| `DATABASE_PATH` | `data/portfolio.db` | Chemin du fichier SQLite (absolu ou relatif à la racine). |
+| `DATABASE_PATH` | `data/portfolio.db` | Chemin du fichier libSQL local (absolu ou relatif à la racine), utilisé quand `TURSO_DATABASE_URL` est vide. |
+| `TURSO_DATABASE_URL` | *(vide)* | URL d'une base libSQL distante, par exemple `libsql://portfolio-emj-juniormig.aws-eu-west-1.turso.io`. Si elle est définie, elle est prioritaire sur `DATABASE_PATH` : c'est le mode utilisé en production sur Vercel. |
+| `TURSO_AUTH_TOKEN` | *(vide)* | Jeton d'authentification associé à `TURSO_DATABASE_URL` (obligatoire avec Turso, jamais versionné). |
 | `ADMIN_EMAIL` | `admin@enock.dev` | E-mail du compte administrateur **créé au premier démarrage uniquement** (si aucun admin n'existe en base). |
 | `ADMIN_PASSWORD` | `Big2027!Enock` | Mot de passe initial du compte administrateur (même condition). |
-| `ANALYTICS_SALT` | *(vide)* | Sel HMAC pour hacher les adresses IP. S'il est vide, un sel aléatoire est généré et stocké dans la table `meta` de la base. |
-| `PUBLIC_URL` | *(vide)* | Origine publique du site (ex. `https://enock.dev`) utilisée pour `robots.txt`, `sitemap.xml`, les balises `canonical`, `og:url` et `og:image`. Vide, l'origine est déduite de chaque requête. |
-| `NODE_ENV` | — | `production` active notamment le cookie de session `Secure` lorsque `PUBLIC_URL` commence par `https://`. |
+| `ANALYTICS_SALT` | *(vide)* | Sel HMAC pour hacher les adresses IP et les identifiants d'audience. S'il est vide, un sel aléatoire est généré et stocké dans la table `meta` de la base. Doit rester stable en production. |
+| `PUBLIC_URL` | *(vide)* | Origine publique du site (ex. `https://portfolio-emj.vercel.app`) utilisée pour `robots.txt`, `sitemap.xml`, `llms.txt`, les balises `canonical`, `og:url` et `og:image`. Vide, l'origine est déduite de chaque requête. |
+| `NODE_ENV` | - | `production` active notamment le cookie de session `Secure` lorsque `PUBLIC_URL` commence par `https://`. |
+
+En production Vercel, ces variables sont définies dans les réglages du projet (voir [Déploiement](#déploiement)) et ne figurent jamais dans le dépôt. Les tests forcent `TURSO_DATABASE_URL` et `TURSO_AUTH_TOKEN` à vide pour ne jamais toucher la base distante.
 
 ---
 
 ## Accès à l'administration
 
-- URL : `/admin` (redirige vers `/admin/overview`).
-- Identifiants par défaut : **`admin@enock.dev`** / **`Big2027!Enock`**.
+- **Production** : https://portfolio-emj.vercel.app/admin — compte initial défini par `ADMIN_EMAIL` / `ADMIN_PASSWORD` dans les variables Vercel (secrets non versionnés, transmis séparément au propriétaire).
+- **Local** : http://localhost:3001/admin (ou http://localhost:5173/admin en développement) — identifiants par défaut **`admin@enock.dev`** / **`Big2027!Enock`**, surchargés par `ADMIN_EMAIL` / `ADMIN_PASSWORD` avant le premier démarrage.
 
-> **Important** : changez le mot de passe dès la première connexion dans _Réglages → Mot de passe_, ou définissez `ADMIN_EMAIL` / `ADMIN_PASSWORD` avant le premier démarrage. Une fois la base créée, ces variables ne modifient plus le compte existant. Le serveur affiche un avertissement au démarrage tant que le mot de passe par défaut est utilisé.
+> **Important** : changez le mot de passe dès la première connexion dans _Réglages → Mot de passe_. Le hash est alors mis à jour dans la base (Turso en production) et les autres sessions sont révoquées. `ADMIN_EMAIL` et `ADMIN_PASSWORD` ne servent qu'à la création initiale du compte : une fois la base initialisée, les modifier dans les variables d'environnement ne change pas le compte existant. Le serveur local affiche un avertissement au démarrage tant que le mot de passe par défaut est utilisé.
 
 ---
 
@@ -120,10 +127,10 @@ Le serveur charge automatiquement un fichier `.env` à la racine s'il existe (au
 | Script | Description |
 | --- | --- |
 | `npm run dev` | Lance l'API Express (tsx watch, port 3001) et Vite (port 5173) en parallèle. |
-| `npm run build` | Typecheck + build client (`dist/`) + bundle serveur (`dist-server/`). |
+| `npm run build` | Typecheck + build client (`dist/`) + bundles serveur (`dist-server/index.js`, `dist-server/vercel.js`) + `scripts/postbuild.mjs` (`dist/app-shell.html`). |
 | `npm start` | Démarre le serveur de production depuis `dist-server/index.js`. |
 | `npm run typecheck` | Vérifie les types du client et du serveur (`tsc --noEmit`). |
-| `npm run test:api` | 59 contrôles d'intégration de l'API sur un serveur et une base isolés. |
+| `npm run test:api` | 59 contrôles d'intégration de l'API sur un serveur et une base libSQL fichiers isolés. |
 | `npm run test:e2e` | 35 contrôles de bout en bout dans Chromium (site public, mobile, admin). |
 | `npm test` | Enchaîne `test:api` puis `test:e2e` (nécessite `npm run build` au préalable). |
 | `npm run social` | Régénère les visuels réseaux sociaux dans `public/social/` (Playwright + polices locales). |
@@ -212,18 +219,24 @@ Le dossier `public/social/` contient un kit de 7 visuels PNG cohérents avec l'i
 
 ```text
 .
-├─ index.html                  # Coquille HTML (SEO/AEO, métadonnées géo, JSON-LD de base)
+├─ index.html                  # Coquille Vite (renommée dist/app-shell.html au build pour le rendu SEO dynamique)
+├─ vercel.json                 # Build, fonction serverless, redirections, réécritures et cache CDN
+├─ api/
+│  └─ index.js                 # Entrée de la fonction Vercel : réexporte dist-server/vercel.js (bundle tsup)
 ├─ public/                     # favicon, manifest, og-image.png, cv/, social/, social-kit.zip
 ├─ shared/
 │  ├─ types.ts                 # Types partagés client / serveur
 │  └─ faq.ts                   # Générateur partagé des questions-réponses (FAQ, JSON-LD, llms.txt)
 ├─ scripts/
 │  ├─ generate-social.mjs      # Génération Playwright des visuels réseaux sociaux
-│  └─ social-templates.mjs     # Templates HTML/CSS des cartes sociales
+│  ├─ social-templates.mjs     # Templates HTML/CSS des cartes sociales
+│  └─ postbuild.mjs            # Renomme dist/index.html en dist/app-shell.html
 ├─ server/
-│  ├─ index.ts                 # Application Express, sécurité, routes SEO, fallback SPA
-│  ├─ config.ts                # Variables d'environnement
-│  ├─ db.ts                    # Schéma SQLite, seed initial, accès aux données
+│  ├─ index.ts                 # Entrée serveur classique : createApp() + listen + arrêt propre
+│  ├─ app.ts                   # createApp() : application Express (sécurité, API, SEO, statique, fallback SPA)
+│  ├─ vercel.ts                # Handler serverless Vercel (compilé en dist-server/vercel.js)
+│  ├─ config.ts                # Variables d'environnement (fichier local ou Turso)
+│  ├─ db.ts                    # Couche libSQL asynchrone : schéma, seed, file sérialisée, transactions
 │  ├─ seed-data.ts             # Contenu par défaut (CV, chantiers, BIG 2027)
 │  ├─ schemas.ts               # Validations zod
 │  ├─ auth.ts                  # Sessions, CSRF, limitations de débit
@@ -235,7 +248,7 @@ Le dossier `public/social/` contient un kit de 7 visuels PNG cohérents avec l'i
 │  ├─ queries.ts               # Agrégations tableau de bord, listes, exports CSV
 │  ├─ seo.ts                   # robots.txt, sitemap.xml, llms.txt, llms-full.txt, HTML enrichi et JSON-LD
 │  ├─ visitor-utils.ts         # Détection bots, sources, localisation estimée
-│  ├─ request.ts               # IP client, hachage HMAC
+│  ├─ request.ts               # IP client, hachage HMAC (sel chargé à l'initialisation)
 │  └─ crypto.ts                # scrypt, SHA-256, HMAC, jetons
 ├─ src/
 │  ├─ main.tsx, App.tsx        # Point d'entrée et routes (React Router)
@@ -243,12 +256,13 @@ Le dossier `public/social/` contient un kit de 7 visuels PNG cohérents avec l'i
 │  ├─ components/              # Header, Footer, HeroCanvas, Dialog, Preloader, sections/*
 │  ├─ lib/                     # analytics, api, content, format, hooks
 │  ├─ admin/                   # AdminApp, Login, adminApi, ui, pages/* (Overview, Visitors, Messages, Content, Settings)
-│  └─ styles/                  # base, public-a…g, pages, admin
+│  └─ styles/                  # base, public-a.g, pages, admin
 ├─ tests/
 │  ├─ api.test.mjs             # Tests d'intégration API
 │  └─ e2e.test.mjs             # Tests navigateur (Playwright)
-├─ data/                       # Base SQLite (créée au démarrage, non versionnée)
-└─ dist/, dist-server/         # Artefacts de build
+├─ data/                       # Base libSQL locale (créée au démarrage, non versionnée)
+├─ dist/, dist-server/         # Artefacts de build (non versionnés)
+└─ .vercel/                    # Liaison CLI Vercel (non versionnée)
 ```
 
 ---
@@ -260,14 +274,52 @@ npm run build
 npm test
 ```
 
-- Chaque suite démarre **son propre serveur** sur une base SQLite temporaire (port 3199 pour l'API, 3198 pour l'E2E ; surchargeables via `TEST_API_PORT` / `TEST_E2E_PORT`) avec des identifiants admin dédiés : la base de production `data/portfolio.db` et le serveur du port 3001 ne sont jamais touchés.
+- Chaque suite démarre **son propre serveur** sur une base libSQL temporaire (port 3199 pour l'API, 3198 pour l'E2E ; surchargeables via `TEST_API_PORT` / `TEST_E2E_PORT`), avec `TURSO_DATABASE_URL` et `TURSO_AUTH_TOKEN` vidés et des identifiants admin dédiés : la base de production Turso, la base locale `data/portfolio.db` et le serveur du port 3001 ne sont jamais touchés.
 - `tests/api.test.mjs` couvre : contenu public et CV, SEO/AEO/GEO (robots + crawlers IA, sitemap, HTML pré-rendu, JSON-LD `ProfilePage`/`FAQPage`/`WebSite`/`BreadcrumbList`, métadonnées géo, `llms.txt` et `llms-full.txt`, visuels sociaux, noindex), en-têtes de sécurité, tracking (session, page vue, heartbeat, événement, bots, payloads invalides), contact (validation, honeypot, identification, rate limit), authentification admin (cookie, CSRF, sessions, mot de passe, rate limit), tableau de bord, visiteurs (filtres, fiche, note, exports CSV, suppression), messages (pagination, recherche, statuts, export, suppression), CRUD + réordonnancement de chaque entité de contenu, conflits de slug, purge, suppression visiteur, absence d'IP en clair, robustesse (JSON malformé, corps trop volumineux, 404).
 - `tests/e2e.test.mjs` pilote Chromium (desktop 1440×900 et mobile 390×844, plus un contrôle menu à 320 px) : accueil, absence de débordement horizontal, statut BIG 2027 sans décompte, FAQ interactive et JSON-LD, CV, pages chantiers, 404, menu mobile sans débordement, formulaire de contact (erreurs puis envoi réel), connexion admin, vue d'ensemble, fiche visiteur + note + export CSV, boîte de réception (lecture, statuts, export CSV, suppression), création/réordonnancement/suppression d'entités de contenu, réglages (compte, mot de passe, sessions, purge) et déconnexion.
 - Navigateur : `playwright-core` utilise un Chromium installé localement. Définissez `CHROME_PATH` si aucun navigateur n'est trouvé aux emplacements habituels (Chrome, Edge, Chromium Playwright).
+- Dernier passage avant mise en production : **59/59 tests API et 35/35 tests E2E**.
 
 ---
 
 ## Déploiement
+
+### Production Vercel + Turso (déployée)
+
+- **Site** : https://portfolio-emj.vercel.app
+- **Administration** : https://portfolio-emj.vercel.app/admin
+- **Projet Vercel** : `portfolio-emj` (équipe `enockmigjrs-projects`), déployé en production par la CLI.
+- **Base** : Turso, base `portfolio-emj` (hostname `portfolio-emj-juniormig.aws-eu-west-1.turso.io`, région `aws-eu-west-1`). Le schéma (14 tables), le contenu initial, le compte admin et le sel d'analyse sont initialisés automatiquement et de façon idempotente au premier démarrage de la fonction (`initDatabase()`), puis persistés dans Turso.
+- **Dépôt GitHub** : https://github.com/enockmigjr/portfolio-enock (branche `main`).
+
+Variables d'environnement Vercel (Production, secrets non versionnés) :
+
+| Variable | Valeur / rôle |
+| --- | --- |
+| `TURSO_DATABASE_URL` | `libsql://portfolio-emj-juniormig.aws-eu-west-1.turso.io` |
+| `TURSO_AUTH_TOKEN` | jeton Turso (base `full-access`, à renouveler si nécessaire) |
+| `ADMIN_EMAIL` | e-mail du compte administrateur initial |
+| `ADMIN_PASSWORD` | mot de passe initial du compte admin (utilisé uniquement si aucun admin n'existe) |
+| `ANALYTICS_SALT` | clé de hachage des IP et de l'audience (32 octets aléatoires hexadécimaux) |
+| `PUBLIC_URL` | `https://portfolio-emj.vercel.app` (canonical, `og:url`, `og:image`, sitemap, llms) |
+
+Architecture serverless :
+
+- `api/index.js` est la fonction Vercel unique (Node 24). Elle réexporte le bundle ESM `dist-server/vercel.js` généré par `npm run build` (tsup) : Vercel n'a ainsi aucun import TypeScript local à résoudre et toutes les routes passent par la même application Express (`server/app.ts`).
+- `vercel.json` : build `npm run build`, sortie statique `dist/`, fonction `api/index.js` (`maxDuration: 15`, `includeFiles: dist/app-shell.html`), cache immuable sur `/assets/*`, redirections `/index.html` et `/app-shell.html` vers `/`, réécritures vers `/api` pour `/api/*`, `/robots.txt`, `/sitemap.xml`, `/llms.txt`, `/llms-full.txt`, `/` et toute autre route.
+- Après le build Vite, `scripts/postbuild.mjs` renomme `dist/index.html` en `dist/app-shell.html` : sans `index.html` dans la sortie statique, Vercel ne sert pas la coquille brute sur `/` et la requête passe par Express, qui injecte les balises `canonical`/Open Graph absolues et le JSON-LD complet (`Person`, `WebSite`, `ProfilePage`, `FAQPage`). Le serveur local lit la même coquille `dist/app-shell.html`.
+- Les fichiers statiques (`assets/`, `cv/`, `social/`, `og-image.png`, `social-kit.zip`, `favicon.svg`…) restent servis par le CDN Vercel depuis `dist/`. Les routes API, SEO et HTML sont servies par la fonction Express.
+- Le client libSQL est distant (`@libsql/client` + Hrana sur Turso) : aucune écriture disque n'est nécessaire en serverless. Les PRAGMA incompatibles avec Turso (`busy_timeout`, `journal_mode`) sont réservés au mode fichier local.
+
+Déployer une mise à jour depuis la machine (CLI Vercel authentifiée, projet lié via `.vercel/project.json`, ignoré par git) :
+
+```bash
+npm run build
+npm test
+npx vercel@latest deploy --prod --yes
+```
+
+Pour gérer la base distante : `turso db shell portfolio-emj` (CLI Turso) ou une requête libSQL avec `TURSO_DATABASE_URL`/`TURSO_AUTH_TOKEN`. Les jetons et identifiants ne sont jamais dans le dépôt (`.turso-token`, `.turso-db-token`, `.vercel/` et `.env*` sont ignorés par git).
 
 ### Serveur classique (VPS, Docker, etc.)
 
@@ -278,27 +330,20 @@ NODE_ENV=production PUBLIC_URL=https://votre-domaine.tld ANALYTICS_SALT=... ADMI
 ```
 
 - Le serveur écoute sur `PORT` (3001 par défaut) et sert le site, l'API, l'admin, le CV et les fichiers SEO depuis un seul processus.
-- La base SQLite vit dans `data/portfolio.db` (ou `DATABASE_PATH`). Sauvegardez ce fichier (et ses `-wal`/`-shm`) : il contient le contenu, les messages et l'audience.
+- Sans `TURSO_DATABASE_URL`, la base est le fichier local `data/portfolio.db` (ou `DATABASE_PATH`), avec WAL et clés étrangères. Sauvegardez ce fichier (et ses `-wal`/`-shm`).
+- Pour utiliser Turso sur un serveur classique, définissez `TURSO_DATABASE_URL` et `TURSO_AUTH_TOKEN`.
 - Placez un reverse proxy HTTPS devant (Caddy, Nginx, Traefik) et définissez `PUBLIC_URL` pour que `canonical`, `og:image`, `sitemap.xml`, `robots.txt` et `llms.txt` utilisent l'origine publique.
-- Le cookie admin devient `Secure` automatiquement lorsque `NODE_ENV=production` et `PUBLIC_URL` commence par `https://`.
+- Le cookie admin devient `Secure` automatiquement lorsque `NODE_ENV=production` et `PUBLIC_URL` commence par `https://` (en production Vercel, `NODE_ENV=production` est défini par la plateforme et `PUBLIC_URL` est en HTTPS).
 - Changez le mot de passe par défaut dès la première connexion.
-
-### Vercel — prérequis de persistance
-
-Le projet n'est pas encore déployé sur Vercel : le code est prêt (dépôt GitHub, `.gitignore`, `engines.node >= 22.13`), mais **SQLite local ne persiste pas sur Vercel** (système de fichiers serverless éphémère, fonctions réparties). Un déploiement Vercel réellement fonctionnel demande :
-
-1. **Une base hébergée** compatible avec le code (Turso/libSQL, Postgres/Neon, etc.) et le remplacement de la couche `node:sqlite` synchrone par un client asynchrone, ou un serveur Node classique capable de monter un volume persistant.
-2. **L'adaptation serverless du serveur** : extraire l'application Express de `server/index.ts` (pas de `listen`), l'exposer via `api/index.ts` + des réécritures `vercel.json` (y compris pour `/robots.txt`, `/sitemap.xml`, `/llms.txt`, `/llms-full.txt`) et définir `PUBLIC_URL`, `ANALYTICS_SALT`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `DATABASE_URL`/`TURSO_AUTH_TOKEN` dans les variables d'environnement Vercel.
-3. **L'authentification Vercel** (CLI ou import du dépôt GitHub depuis le tableau de bord Vercel) et, si la base est hébergée, la création de celle-ci.
-
-Tant que ces points ne sont pas tranchés, un déploiement Vercel fonctionnerait pour le site public mais perdrait les comptes admin, les messages et les statistiques à chaque redémarrage de fonction : ce n'est pas une option acceptable pour la version de production.
 
 ---
 
 ## Notes techniques
 
-- **`node:sqlite` et bundling** : `server/db.ts` charge `node:sqlite` via `createRequire(import.meta.url)`. tsup réécrivait sinon l'import statique en `import { DatabaseSync } from "sqlite"` (paquet inexistant, `ERR_MODULE_NOT_FOUND` au démarrage). Ne pas revenir à un import statique.
-- **Base SQLite** : mode WAL, clés étrangères activées ; les lignes renvoyées par `node:sqlite` sont converties explicitement vers les types de `shared/types.ts`.
+- **Couche libSQL asynchrone** : `server/db.ts` s'appuie sur `@libsql/client` (`createClient`). En local, une file `serialized()` sérialise toutes les opérations, car le pilote fichier libSQL renvoie `SQLITE_BUSY` sur des écritures ou transactions concurrentes ; dans une transaction, tous les accès passent par le `tx` fourni (jamais les helpers globaux, sous peine d'interblocage en local). En distant, le client Hrana de Turso travaille en réseau et le schéma est appliqué via `executeMultiple` ; les PRAGMA `busy_timeout` et `journal_mode` sont réservés au fichier local (Turso les refuse).
+- **Initialisation idempotente** : `initDatabase()` est mémoïsé par instance, applique le schéma (`CREATE TABLE/INDEX IF NOT EXISTS`, 14 tables), insère le contenu de départ dans une transaction avec double vérification de `meta.seed_version`, crée le compte admin si `admin_users` est vide, charge/stocke le sel d'analyse et purge les sessions expirées. Chaque démarrage à froid de fonction Vercel est sans effet de bord.
+- **Entrée Vercel** : `api/index.js` réexporte le bundle `dist-server/vercel.js` généré par tsup. Ce bundle inline tout le code serveur/partagé et externalise les dépendances npm (installées et tracées par Vercel). Ne pas remettre un `api/index.ts` important `../server/app` sans extension : le runtime ESM de Vercel ne résout pas ce module (vérifié en production : `ERR_MODULE_NOT_FOUND: /var/task/server/app`).
+- **Coquille HTML** : la coquille Vite est renommée `dist/app-shell.html` par `scripts/postbuild.mjs`. Sans `index.html` dans la sortie statique, Vercel ne sert pas la coquille brute sur `/` : la requête passe par Express, qui injecte `canonical`/Open Graph absolus et le JSON-LD complet (`Person`, `WebSite`, `ProfilePage`, `FAQPage`). `vercel.json` redirige `/app-shell.html` et `/index.html` vers `/`. Le rendu local lit la même coquille.
 - **Statut BIG 2027 (sans décompte)** : le compte à rebours a été retiré. La section affiche un bandeau calculé via `useNow(60000)` : avant le 1er janvier de `bigYear`, pastille « Cap 2027 en préparation » et texte « Le prochain chapitre s'écrit déjà. » ; après, « Chapitre 2027 en cours » et « Le chapitre est ouvert. On construit la suite. ». Aucun champ de réglage supplémentaire n'a été ajouté.
 - **Polices** : embarquées dans le bundle via `@fontsource` (aucune requête vers un CDN, conforme à la CSP `font-src 'self'`).
 - **Copie / déploiement** : voir [Déploiement](#déploiement).
@@ -308,11 +353,13 @@ Tant que ces points ne sont pas tranchés, un déploiement Vercel fonctionnerait
 
 ## Réinitialiser la base
 
-Pour repartir du contenu de démonstration (CV + 4 chantiers + 4 piliers + compte admin par défaut) :
+En local, pour repartir du contenu de démonstration (CV + 4 chantiers + 4 piliers + compte admin par défaut) :
 
 1. Arrêter le serveur.
 2. Supprimer `data/portfolio.db`, `data/portfolio.db-wal` et `data/portfolio.db-shm`.
 3. Redémarrer (`npm start` ou `npm run dev`) : la base est recréée et repeuplée automatiquement.
+
+En production, la base vit sur Turso : sauvegardez-la avant toute opération (`turso db export` ou `.dump` via `turso db shell portfolio-emj`). Pour une remise à zéro complète, le plus sûr est de créer une nouvelle base Turso, de mettre à jour `TURSO_DATABASE_URL` et `TURSO_AUTH_TOKEN` dans Vercel puis de redéployer : la fonction réinitialise schéma, contenu et compte admin au premier appel. Pensez ensuite à changer le mot de passe admin.
 
 ---
 

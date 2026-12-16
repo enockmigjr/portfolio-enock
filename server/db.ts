@@ -1,9 +1,6 @@
-import { createRequire } from 'node:module';
-
-const require = createRequire(import.meta.url);
-const { DatabaseSync } = require('node:sqlite') as typeof import('node:sqlite');
 import fs from 'node:fs';
 import path from 'node:path';
+import { createClient, type Client, type InStatement, type ResultSet } from '@libsql/client';
 import { config } from './config';
 import { hashPassword, randomToken } from './crypto';
 import { DEFAULT_SETTINGS, SEED_EDUCATIONS, SEED_EXPERIENCES, SEED_PROJECTS, SEED_SKILLS } from './seed-data';
@@ -20,15 +17,108 @@ import type {
   VisitorRow,
 } from '../shared/types';
 
-if (config.dbPath !== ':memory:') {
-  fs.mkdirSync(path.dirname(config.dbPath), { recursive: true });
+export type SqlValue = string | number | null;
+export type SqlArgs = SqlValue[];
+
+/**
+ * Client libSQL unique :
+ * - en local et dans les tests : fichier SQLite (`file:…`) via le pilote natif ;
+ * - en production (Vercel) : base Turso distante (`libsql://…`) avec jeton d'authentification.
+ */
+export const client: Client = createClient(
+  config.isRemoteDb
+    ? { url: config.dbUrl, authToken: config.tursoAuthToken || undefined }
+    : { url: config.dbUrl }
+);
+
+// Le pilote fichier local ne supporte pas les écritures concurrentes sur une même connexion :
+// on sérialise les opérations locales. En distant, chaque requête HTTP est indépendante.
+let localQueue: Promise<unknown> = Promise.resolve();
+
+function serialized<T>(task: () => Promise<T>): Promise<T> {
+  if (config.isRemoteDb) return task();
+  const run = localQueue.then(task, task);
+  localQueue = run.then(
+    () => undefined,
+    () => undefined
+  );
+  return run;
 }
 
-export const db = new DatabaseSync(config.dbPath);
-db.exec('PRAGMA foreign_keys = ON;');
-db.exec('PRAGMA busy_timeout = 5000;');
-if (config.dbPath !== ':memory:') {
-  db.exec('PRAGMA journal_mode = WAL;');
+export async function execute(sql: string, args: SqlArgs = []): Promise<ResultSet> {
+  return serialized(() => client.execute({ sql, args }));
+}
+
+export async function all<T>(sql: string, args: SqlArgs = []): Promise<T[]> {
+  const result = await execute(sql, args);
+  return result.rows as unknown as T[];
+}
+
+export async function get<T>(sql: string, args: SqlArgs = []): Promise<T | undefined> {
+  const rows = await all<T>(sql, args);
+  return rows[0];
+}
+
+export interface RunResult {
+  changes: number;
+  lastInsertRowid: number;
+}
+
+function toRunResult(result: ResultSet): RunResult {
+  return { changes: Number(result.rowsAffected ?? 0), lastInsertRowid: Number(result.lastInsertRowid ?? 0) };
+}
+
+export async function run(sql: string, args: SqlArgs = []): Promise<RunResult> {
+  return toRunResult(await execute(sql, args));
+}
+
+export async function batchWrite(statements: InStatement[]): Promise<void> {
+  if (statements.length === 0) return;
+  await serialized(() => client.batch(statements, 'write'));
+}
+
+export interface DbTx {
+  execute(sql: string, args?: SqlArgs): Promise<ResultSet>;
+  all<T>(sql: string, args?: SqlArgs): Promise<T[]>;
+  get<T>(sql: string, args?: SqlArgs): Promise<T | undefined>;
+  run(sql: string, args?: SqlArgs): Promise<RunResult>;
+}
+
+export async function transaction<T>(fn: (tx: DbTx) => Promise<T>): Promise<T> {
+  return serialized(async () => {
+    const tx = await client.transaction('write');
+    const wrap: DbTx = {
+      execute: (sql, args = []) => tx.execute({ sql, args }),
+      all: async <R>(sql: string, args: SqlArgs = []) => (await tx.execute({ sql, args })).rows as unknown as R[],
+      get: async <R>(sql: string, args: SqlArgs = []) => {
+        const result = await tx.execute({ sql, args });
+        return result.rows[0] as unknown as R | undefined;
+      },
+      run: async (sql, args = []) => toRunResult(await tx.execute({ sql, args })),
+    };
+    try {
+      const result = await fn(wrap);
+      await tx.commit();
+      return result;
+    } catch (error) {
+      try {
+        await tx.rollback();
+      } catch {
+        // Transaction déjà annulée ou connexion fermée.
+      }
+      throw error;
+    } finally {
+      tx.close();
+    }
+  });
+}
+
+export function closeDatabase(): void {
+  try {
+    client.close();
+  } catch {
+    // Déjà fermé.
+  }
 }
 
 const SCHEMA = `
@@ -213,35 +303,26 @@ CREATE INDEX IF NOT EXISTS idx_visitors_last_seen ON visitors(last_seen);
 CREATE INDEX IF NOT EXISTS idx_admin_sessions_expires ON admin_sessions(expires_at);
 `;
 
-export function transaction<T>(fn: () => T): T {
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    const result = fn();
-    db.exec('COMMIT');
-    return result;
-  } catch (error) {
-    db.exec('ROLLBACK');
-    throw error;
-  }
-}
-
-function getMeta(key: string): string | null {
-  const row = db.prepare('SELECT value FROM meta WHERE key = ?').get(key) as { value: string } | undefined;
-  return row ? row.value : null;
-}
-
-function setMeta(key: string, value: string): void {
-  db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
-}
+// Le sel est chargé une fois au démarrage (initDatabase) pour que le hachage des IP reste synchrone.
+let analyticsSaltCache: string | null = null;
 
 export function getAnalyticsSalt(): string {
   if (config.analyticsSalt) return config.analyticsSalt;
-  let salt = getMeta('analytics_salt');
-  if (!salt) {
-    salt = randomToken(32);
-    setMeta('analytics_salt', salt);
+  if (!analyticsSaltCache) analyticsSaltCache = randomToken(32);
+  return analyticsSaltCache;
+}
+
+async function ensureAnalyticsSalt(): Promise<void> {
+  if (config.analyticsSalt) {
+    analyticsSaltCache = config.analyticsSalt;
+    return;
   }
-  return salt;
+  let stored = await get<{ value: string }>('SELECT value FROM meta WHERE key = ?', ['analytics_salt']);
+  if (!stored) {
+    await run('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING', ['analytics_salt', randomToken(32)]);
+    stored = await get<{ value: string }>('SELECT value FROM meta WHERE key = ?', ['analytics_salt']);
+  }
+  analyticsSaltCache = stored?.value ?? randomToken(32);
 }
 
 export function mergeSettings(partial: Partial<Settings> | null | undefined): Settings {
@@ -257,8 +338,8 @@ export function mergeSettings(partial: Partial<Settings> | null | undefined): Se
   return merged;
 }
 
-export function getSettings(): Settings {
-  const row = db.prepare("SELECT value FROM settings WHERE key = 'site'").get() as { value: string } | undefined;
+export async function getSettings(): Promise<Settings> {
+  const row = await get<{ value: string }>("SELECT value FROM settings WHERE key = 'site'");
   if (!row) return structuredClone(DEFAULT_SETTINGS);
   try {
     return mergeSettings(JSON.parse(row.value) as Partial<Settings>);
@@ -267,14 +348,14 @@ export function getSettings(): Settings {
   }
 }
 
-export function saveSettings(settings: Settings): Settings {
+export async function saveSettings(settings: Settings): Promise<Settings> {
   const now = new Date().toISOString();
-  db.prepare(
-    "INSERT INTO settings (key, value, updated_at) VALUES ('site', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at"
-  ).run(JSON.stringify(settings), now);
+  await run(
+    "INSERT INTO settings (key, value, updated_at) VALUES ('site', ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+    [JSON.stringify(settings), now]
+  );
   return getSettings();
 }
-
 interface ExperienceRow {
   id: number;
   role: string;
@@ -325,29 +406,29 @@ interface EducationRow {
   sort_order: number;
 }
 
-interface VisitorDbRow {
+export interface VisitorDbRow {
   id: string;
+  first_seen: string;
+  last_seen: string;
   name: string;
   email: string;
   company: string;
   identified_at: string | null;
   note: string;
-  city: string;
   country: string;
+  city: string;
   timezone: string;
   language: string;
   device: string;
   browser: string;
   os: string;
-  source: string;
   referrer: string;
-  first_seen: string;
-  last_seen: string;
+  source: string;
   visits_count: number;
   pageviews_count: number;
 }
 
-interface MessageDbRow {
+export interface MessageDbRow {
   id: number;
   visitor_id: string | null;
   name: string;
@@ -359,6 +440,13 @@ interface MessageDbRow {
   created_at: string;
   read_at: string | null;
   replied_at: string | null;
+}
+
+export interface AdminDbRow {
+  id: number;
+  name: string;
+  email: string;
+  password_hash: string;
 }
 
 function parseJsonArray(value: string): string[] {
@@ -374,7 +462,7 @@ const COVER_THEMES: CoverTheme[] = ['acid', 'flame', 'bone', 'cobalt', 'ink'];
 
 export function mapExperience(row: ExperienceRow): Experience {
   return {
-    id: row.id,
+    id: Number(row.id),
     role: row.role,
     company: row.company,
     period: row.period,
@@ -383,13 +471,13 @@ export function mapExperience(row: ExperienceRow): Experience {
     bullets: parseJsonArray(row.bullets),
     tags: parseJsonArray(row.tags),
     current: Boolean(row.current),
-    sortOrder: row.sort_order,
+    sortOrder: Number(row.sort_order),
   };
 }
 
 export function mapProject(row: ProjectRow): Project {
   return {
-    id: row.id,
+    id: Number(row.id),
     slug: row.slug,
     title: row.title,
     category: row.category,
@@ -403,24 +491,24 @@ export function mapProject(row: ProjectRow): Project {
     cover: (COVER_THEMES.includes(row.cover as CoverTheme) ? row.cover : 'acid') as CoverTheme,
     featured: Boolean(row.featured),
     published: Boolean(row.published),
-    sortOrder: row.sort_order,
+    sortOrder: Number(row.sort_order),
     updatedAt: row.updated_at,
   };
 }
 
 export function mapSkill(row: SkillRow): Skill {
-  return { id: row.id, name: row.name, category: row.category, description: row.description, sortOrder: row.sort_order };
+  return { id: Number(row.id), name: row.name, category: row.category, description: row.description, sortOrder: Number(row.sort_order) };
 }
 
 export function mapEducation(row: EducationRow): Education {
   return {
-    id: row.id,
+    id: Number(row.id),
     degree: row.degree,
     school: row.school,
     location: row.location,
     period: row.period,
     description: row.description,
-    sortOrder: row.sort_order,
+    sortOrder: Number(row.sort_order),
   };
 }
 
@@ -444,15 +532,15 @@ export function mapVisitor(row: VisitorDbRow, now = Date.now()): VisitorRow {
     referrer: row.referrer,
     firstSeen: row.first_seen,
     lastSeen: row.last_seen,
-    visitsCount: row.visits_count,
-    pageviewsCount: row.pageviews_count,
+    visitsCount: Number(row.visits_count),
+    pageviewsCount: Number(row.pageviews_count),
     isLive: Number.isFinite(lastSeenMs) && now - lastSeenMs <= config.liveWindowMs,
   };
 }
 
 export function mapMessage(row: MessageDbRow): MessageRow {
   return {
-    id: row.id,
+    id: Number(row.id),
     visitorId: row.visitor_id,
     name: row.name,
     email: row.email,
@@ -466,123 +554,154 @@ export function mapMessage(row: MessageDbRow): MessageRow {
   };
 }
 
-export function listExperiences(): Experience[] {
-  const rows = db.prepare('SELECT * FROM experiences ORDER BY sort_order ASC, id ASC').all() as unknown as ExperienceRow[];
+export async function listExperiences(): Promise<Experience[]> {
+  const rows = await all<ExperienceRow>('SELECT * FROM experiences ORDER BY sort_order ASC, id ASC');
   return rows.map(mapExperience);
 }
 
-export function listSkills(): Skill[] {
-  const rows = db.prepare('SELECT * FROM skills ORDER BY sort_order ASC, id ASC').all() as unknown as SkillRow[];
+export async function listSkills(): Promise<Skill[]> {
+  const rows = await all<SkillRow>('SELECT * FROM skills ORDER BY sort_order ASC, id ASC');
   return rows.map(mapSkill);
 }
 
-export function listEducations(): Education[] {
-  const rows = db.prepare('SELECT * FROM educations ORDER BY sort_order ASC, id ASC').all() as unknown as EducationRow[];
+export async function listEducations(): Promise<Education[]> {
+  const rows = await all<EducationRow>('SELECT * FROM educations ORDER BY sort_order ASC, id ASC');
   return rows.map(mapEducation);
 }
 
-export function listProjects(includeUnpublished = false): Project[] {
+export async function listProjects(includeUnpublished = false): Promise<Project[]> {
   const sql = includeUnpublished
     ? 'SELECT * FROM projects ORDER BY sort_order ASC, id ASC'
     : 'SELECT * FROM projects WHERE published = 1 ORDER BY sort_order ASC, id ASC';
-  const rows = db.prepare(sql).all() as unknown as ProjectRow[];
+  const rows = await all<ProjectRow>(sql);
   return rows.map(mapProject);
 }
 
-export function getPublicContent(): ContentPayload {
-  return {
-    settings: getSettings(),
-    experiences: listExperiences(),
-    projects: listProjects(false),
-    skills: listSkills(),
-    educations: listEducations(),
-  };
+export async function getPublicContent(): Promise<ContentPayload> {
+  const [settings, experiences, projects, skills, educations] = await Promise.all([
+    getSettings(),
+    listExperiences(),
+    listProjects(false),
+    listSkills(),
+    listEducations(),
+  ]);
+  return { settings, experiences, projects, skills, educations };
 }
 
 export type ReorderTable = 'experiences' | 'projects' | 'skills' | 'educations';
 
-export function reorder(table: ReorderTable, ids: number[]): void {
-  transaction(() => {
-    const statement = db.prepare(`UPDATE ${table} SET sort_order = ? WHERE id = ?`);
-    ids.forEach((id, index) => statement.run(index + 1, id));
-  });
+export async function reorder(table: ReorderTable, ids: number[]): Promise<void> {
+  await batchWrite(ids.map((id, index) => ({ sql: `UPDATE ${table} SET sort_order = ? WHERE id = ?`, args: [index + 1, id] })));
+}
+let initPromise: Promise<void> | null = null;
+
+/** Initialise le schéma, le contenu de départ et le compte admin (idempotent, sûr en serverless). */
+export function initDatabase(): Promise<void> {
+  if (!initPromise) {
+    initPromise = initialize().catch((error) => {
+      initPromise = null;
+      throw error;
+    });
+  }
+  return initPromise;
 }
 
-export function initDatabase(): void {
-  db.exec(SCHEMA);
+async function initialize(): Promise<void> {
+  if (!config.isRemoteDb) {
+    fs.mkdirSync(path.dirname(config.dbPath), { recursive: true });
+  }
 
-  const now = new Date().toISOString();
-  const seeded = getMeta('seed_version');
-  if (seeded !== '1') {
-    transaction(() => {
-      const existingSettings = db.prepare("SELECT key FROM settings WHERE key = 'site'").get();
-      if (!existingSettings) {
-        db.prepare("INSERT INTO settings (key, value, updated_at) VALUES ('site', ?, ?)").run(JSON.stringify(DEFAULT_SETTINGS), now);
-      }
-      const expCount = (db.prepare('SELECT COUNT(*) AS count FROM experiences').get() as { count: number }).count;
-      if (expCount === 0) {
-        const stmt = db.prepare(
-          'INSERT INTO experiences (role, company, period, location, summary, bullets, tags, current, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-        );
-        for (const item of SEED_EXPERIENCES) {
-          stmt.run(item.role, item.company, item.period, item.location, item.summary, JSON.stringify(item.bullets), JSON.stringify(item.tags), item.current, item.sortOrder, now, now);
-        }
-      }
-      const skillCount = (db.prepare('SELECT COUNT(*) AS count FROM skills').get() as { count: number }).count;
-      if (skillCount === 0) {
-        const stmt = db.prepare('INSERT INTO skills (name, category, description, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)');
-        for (const item of SEED_SKILLS) stmt.run(item.name, item.category, item.description, item.sortOrder, now, now);
-      }
-      const eduCount = (db.prepare('SELECT COUNT(*) AS count FROM educations').get() as { count: number }).count;
-      if (eduCount === 0) {
-        const stmt = db.prepare('INSERT INTO educations (degree, school, location, period, description, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
-        for (const item of SEED_EDUCATIONS) stmt.run(item.degree, item.school, item.location, item.period, item.description, item.sortOrder, now, now);
-      }
-      const projectCount = (db.prepare('SELECT COUNT(*) AS count FROM projects').get() as { count: number }).count;
-      if (projectCount === 0) {
-        const stmt = db.prepare(
-          'INSERT INTO projects (slug, title, category, year, client, summary, challenge, approach, details, tags, cover, featured, published, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-        );
-        for (const item of SEED_PROJECTS) {
-          stmt.run(item.slug, item.title, item.category, item.year, item.client, item.summary, item.challenge, item.approach, JSON.stringify(item.details), JSON.stringify(item.tags), item.cover, item.featured, item.published, item.sortOrder, now, now);
-        }
-      }
-      setMeta('seed_version', '1');
+  if (config.isRemoteDb) {
+    // Turso (serveur libSQL) applique déjà les clés étrangères côté serveur et refuse certains PRAGMA.
+    await client.executeMultiple(SCHEMA);
+  } else {
+    await serialized(async () => {
+      await client.execute('PRAGMA foreign_keys = ON;');
+      await client.execute('PRAGMA busy_timeout = 5000;');
+      await client.execute('PRAGMA journal_mode = WAL;');
+      await client.executeMultiple(SCHEMA);
     });
   }
 
-  const adminCount = (db.prepare('SELECT COUNT(*) AS count FROM admin_users').get() as { count: number }).count;
-  if (adminCount === 0) {
-    db.prepare('INSERT INTO admin_users (name, email, password_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?)').run(
-      'Enock',
-      config.adminEmail,
-      hashPassword(config.adminPassword),
-      now,
-      now
-    );
-    console.log(`[admin] Compte administrateur initial créé : ${config.adminEmail}`);
+  const now = new Date().toISOString();
+  const seeded = await get<{ value: string }>('SELECT value FROM meta WHERE key = ?', ['seed_version']);
+  if (seeded?.value !== '1') {
+    await transaction(async (tx) => {
+      // Double vérification dans la transaction : deux démarrages simultanés ne peuvent pas semer deux fois.
+      const insideSeed = await tx.get<{ value: string }>('SELECT value FROM meta WHERE key = ?', ['seed_version']);
+      if (insideSeed?.value === '1') return;
+      const nowIso = new Date().toISOString();
+
+      const existingSettings = await tx.get<{ key: string }>("SELECT key FROM settings WHERE key = 'site'");
+      if (!existingSettings) {
+        await tx.run("INSERT INTO settings (key, value, updated_at) VALUES ('site', ?, ?)", [JSON.stringify(DEFAULT_SETTINGS), nowIso]);
+      }
+
+      const expCount = await tx.get<{ count: number }>('SELECT COUNT(*) AS count FROM experiences');
+      if (Number(expCount?.count ?? 0) === 0) {
+        for (const item of SEED_EXPERIENCES) {
+          await tx.run(
+            'INSERT INTO experiences (role, company, period, location, summary, bullets, tags, current, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [item.role, item.company, item.period, item.location, item.summary, JSON.stringify(item.bullets), JSON.stringify(item.tags), item.current, item.sortOrder, nowIso, nowIso]
+          );
+        }
+      }
+
+      const skillCount = await tx.get<{ count: number }>('SELECT COUNT(*) AS count FROM skills');
+      if (Number(skillCount?.count ?? 0) === 0) {
+        for (const item of SEED_SKILLS) {
+          await tx.run('INSERT INTO skills (name, category, description, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)', [item.name, item.category, item.description, item.sortOrder, nowIso, nowIso]);
+        }
+      }
+
+      const eduCount = await tx.get<{ count: number }>('SELECT COUNT(*) AS count FROM educations');
+      if (Number(eduCount?.count ?? 0) === 0) {
+        for (const item of SEED_EDUCATIONS) {
+          await tx.run('INSERT INTO educations (degree, school, location, period, description, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', [item.degree, item.school, item.location, item.period, item.description, item.sortOrder, nowIso, nowIso]);
+        }
+      }
+
+      const projectCount = await tx.get<{ count: number }>('SELECT COUNT(*) AS count FROM projects');
+      if (Number(projectCount?.count ?? 0) === 0) {
+        for (const item of SEED_PROJECTS) {
+          await tx.run(
+            'INSERT INTO projects (slug, title, category, year, client, summary, challenge, approach, details, tags, cover, featured, published, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [item.slug, item.title, item.category, item.year, item.client, item.summary, item.challenge, item.approach, JSON.stringify(item.details), JSON.stringify(item.tags), item.cover, item.featured, item.published, item.sortOrder, nowIso, nowIso]
+          );
+        }
+      }
+
+      await tx.run("INSERT INTO meta (key, value) VALUES ('seed_version', '1') ON CONFLICT(key) DO UPDATE SET value = excluded.value", []);
+    });
   }
 
-  getAnalyticsSalt();
-  db.prepare('DELETE FROM admin_sessions WHERE expires_at < ?').run(now);
+  const adminCount = await get<{ count: number }>('SELECT COUNT(*) AS count FROM admin_users');
+  if (Number(adminCount?.count ?? 0) === 0) {
+    const inserted = await run(
+      "INSERT INTO admin_users (name, email, password_hash, created_at, updated_at) SELECT 'Enock', ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM admin_users)",
+      [config.adminEmail, hashPassword(config.adminPassword), now, now]
+    );
+    if (inserted.changes > 0) {
+      console.log(`[admin] Compte administrateur initial créé : ${config.adminEmail}`);
+    }
+  }
+
+  await ensureAnalyticsSalt();
+  await run('DELETE FROM admin_sessions WHERE expires_at < ?', [now]);
 }
 
-export function getAdminByEmail(email: string): { id: number; name: string; email: string; password_hash: string } | undefined {
-  return db.prepare('SELECT id, name, email, password_hash FROM admin_users WHERE email = ? COLLATE NOCASE').get(email.trim().toLowerCase()) as
-    | { id: number; name: string; email: string; password_hash: string }
-    | undefined;
+export async function getAdminByEmail(email: string): Promise<AdminDbRow | undefined> {
+  return get<AdminDbRow>('SELECT id, name, email, password_hash FROM admin_users WHERE email = ? COLLATE NOCASE', [email.trim().toLowerCase()]);
 }
 
-export function getAdminById(id: number): { id: number; name: string; email: string; password_hash: string } | undefined {
-  return db.prepare('SELECT id, name, email, password_hash FROM admin_users WHERE id = ?').get(id) as
-    | { id: number; name: string; email: string; password_hash: string }
-    | undefined;
+export async function getAdminById(id: number): Promise<AdminDbRow | undefined> {
+  return get<AdminDbRow>('SELECT id, name, email, password_hash FROM admin_users WHERE id = ?', [id]);
 }
 
-export function getVisitorDbRow(id: string): VisitorDbRow | undefined {
-  return db.prepare('SELECT * FROM visitors WHERE id = ?').get(id) as unknown as VisitorDbRow | undefined;
+export async function getVisitorDbRow(id: string): Promise<VisitorDbRow | undefined> {
+  return get<VisitorDbRow>('SELECT * FROM visitors WHERE id = ?', [id]);
 }
 
-export function getMessageDbRow(id: number): MessageDbRow | undefined {
-  return db.prepare('SELECT * FROM messages WHERE id = ?').get(id) as unknown as MessageDbRow | undefined;
+export async function getMessageDbRow(id: number): Promise<MessageDbRow | undefined> {
+  return get<MessageDbRow>('SELECT * FROM messages WHERE id = ?', [id]);
 }
