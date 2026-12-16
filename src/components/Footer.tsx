@@ -74,7 +74,6 @@ export function Footer({ settings }: { settings: Settings }) {
             <button type="button" className="footer-link-btn" onClick={() => setPrivacyOpen(true)}>
               Confidentialité & données
             </button>
-            <Link to="/admin">Espace admin</Link>
             <span className="site-footer__muted">Portfolio — Édition BIG 2027</span>
           </div>
 
