@@ -1,0 +1,48 @@
+{
+  "generatedAt": "2026-12-16T09:24:52.917Z",
+  "baseUrl": "/social/",
+  "images": [
+    {
+      "file": "linkedin-1200x627.png",
+      "width": 1200,
+      "height": 627,
+      "label": "LinkedIn / Facebook / X — partage 1200×627"
+    },
+    {
+      "file": "x-1600x900.png",
+      "width": 1600,
+      "height": 900,
+      "label": "X (Twitter) — bannière / carte 1600×900"
+    },
+    {
+      "file": "github-1280x640.png",
+      "width": 1280,
+      "height": 640,
+      "label": "GitHub — bannière de profil 1280×640"
+    },
+    {
+      "file": "facebook-cover-1640x856.png",
+      "width": 1640,
+      "height": 856,
+      "label": "Facebook — couverture 1640×856"
+    },
+    {
+      "file": "instagram-1080x1080.png",
+      "width": 1080,
+      "height": 1080,
+      "label": "Instagram / LinkedIn — post carré 1080×1080"
+    },
+    {
+      "file": "story-1080x1920.png",
+      "width": 1080,
+      "height": 1920,
+      "label": "Instagram / TikTok — story 1080×1920 (zones sûres respectées)"
+    },
+    {
+      "file": "og-1200x630.png",
+      "width": 1200,
+      "height": 630,
+      "label": "Open Graph / partage web 1200×630 (identique à /og-image.png)"
+    }
+  ]
+}

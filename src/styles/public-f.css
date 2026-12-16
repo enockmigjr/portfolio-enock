@@ -1,0 +1,398 @@
+/* ============================================================
+   EMJ — Portfolio BIG 2027 · Public F : responsive
+   ============================================================ */
+
+@media (max-width: 1140px) {
+  .desktop-nav {
+    display: none;
+  }
+
+  .nav-toggle {
+    display: inline-flex;
+  }
+
+  .mobile-menu {
+    display: flex;
+  }
+}
+
+@media (max-width: 1024px) {
+  .hero__main {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: end;
+    gap: 26px;
+  }
+
+  .hero__aside {
+    justify-self: start;
+    max-width: 540px;
+    padding-bottom: 0;
+  }
+
+  .hero__badge {
+    display: none;
+  }
+
+  .hero__desc {
+    max-width: 46ch;
+  }
+
+  .about__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .about__visual {
+    justify-content: flex-start;
+  }
+
+  .id-card-wrap {
+    max-width: 430px;
+  }
+
+  .expertise__cell,
+  .expertise__cell:nth-child(n + 4) {
+    grid-column: span 3;
+  }
+
+  .journey__layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .journey__intro {
+    position: static;
+  }
+
+  .journey__intro p {
+    max-width: 54ch;
+  }
+
+  .exp__trigger {
+    grid-template-columns: 34px minmax(0, 1fr) 40px;
+    grid-template-areas:
+      'num main toggle'
+      'period main toggle';
+    align-items: start;
+    row-gap: 3px;
+    padding: 22px 0;
+  }
+
+  .exp__num {
+    padding-top: 3px;
+  }
+
+  .exp__period {
+    align-self: start;
+    font-size: 0.58rem;
+  }
+
+  .exp__toggle {
+    align-self: center;
+  }
+
+  .exp__tags {
+    display: none;
+  }
+
+  .contact__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .contact__text {
+    max-width: 54ch;
+  }
+}
+
+@media (max-width: 960px) {
+  .work-card__link {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+  }
+
+  .work-card__art {
+    order: -1;
+    height: clamp(250px, 46vw, 340px);
+    min-height: 0;
+    border-bottom: 1px solid color-mix(in srgb, var(--theme-fg) 14%, transparent);
+    border-left: 0;
+  }
+
+  .work-card__title {
+    max-width: 22ch;
+  }
+
+  .big__content {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .big__manifesto p {
+    max-width: 46ch;
+  }
+}
+
+@media (max-width: 860px) {
+  .education__cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .edu-card--langs {
+    grid-column: span 2;
+    min-height: 190px;
+  }
+
+  .education__head {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .education__head p {
+    justify-self: start;
+  }
+
+  .work__intro,
+  .expertise__intro {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 14px;
+  }
+
+  .site-footer__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 32px 28px;
+  }
+}
+
+@media (max-width: 760px) {
+  .work__stack {
+    gap: 22px;
+  }
+
+  .work-card {
+    position: relative;
+    top: auto;
+  }
+
+  .work-card__content {
+    gap: 18px;
+    padding: 22px 20px;
+  }
+
+  .work-card__top {
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .work-card__meta {
+    text-align: left;
+  }
+
+  .work-card__foot {
+    flex-wrap: wrap;
+  }
+
+  .artwork__number {
+    font-size: clamp(8rem, 30vw, 12rem);
+  }
+
+  .artwork__ghost {
+    font-size: clamp(11rem, 40vw, 16rem);
+  }
+
+  .artwork__serif {
+    font-size: clamp(2.3rem, 9vw, 3.4rem);
+  }
+
+  .artwork--large {
+    aspect-ratio: auto;
+    min-height: 420px;
+  }
+
+  .artwork--large .artwork__serif {
+    bottom: 92px;
+    left: 24px;
+    font-size: clamp(2.9rem, 11vw, 5rem);
+  }
+
+  .artwork--large .artwork__number {
+    font-size: clamp(10rem, 34vw, 16rem);
+    transform: translate(-56%, -50%);
+  }
+
+  .artwork--large .artwork__ghost {
+    font-size: clamp(12rem, 44vw, 20rem);
+  }
+
+  .artwork--large .artwork__asterisk {
+    right: 24px;
+    bottom: 96px;
+    width: 58px;
+  }
+
+  .artwork--large .artwork__stamp {
+    top: 66px;
+    right: 24px;
+  }
+
+  .big__sticker {
+    flex-wrap: wrap;
+    margin-right: 0;
+    border-radius: 20px;
+  }
+
+  .site-footer__bottom {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+@media (max-width: 700px) {
+  .site-header__cta {
+    display: none;
+  }
+
+  .hero__inner {
+    padding-top: calc(var(--header-h) + 18px);
+  }
+
+  .hero__top {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .hero__title {
+    font-size: clamp(2.75rem, 14.2vw, 5.2rem);
+  }
+
+  .hero__line--offset {
+    padding-left: 0.42em;
+  }
+
+  .hero__foot {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 18px;
+  }
+
+  .hero__stats {
+    gap: 16px 26px;
+  }
+
+  .expertise__cell,
+  .expertise__cell:nth-child(n + 4) {
+    grid-column: span 6;
+  }
+
+  .expertise-card {
+    min-height: 0;
+  }
+
+  .education__cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .edu-card--langs {
+    grid-column: auto;
+  }
+
+  .section-head__aside {
+    display: none;
+  }
+
+  .exp__panel-inner {
+    padding-left: 0;
+  }
+
+  .contact__row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    align-items: start;
+  }
+
+  .form-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .contact-form-card {
+    border-radius: 22px;
+  }
+
+  .contact__title {
+    font-size: clamp(2.5rem, 13vw, 4.2rem);
+  }
+}
+
+@media (max-width: 560px) {
+  .site-footer__grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 28px;
+  }
+
+  .site-footer__wordmark-track {
+    font-size: clamp(2.4rem, 13vw, 4.2rem);
+  }
+
+  .big__countdown-cells {
+    gap: 6px;
+  }
+
+  .big__cell {
+    min-width: 58px;
+    padding: 8px 9px;
+  }
+
+  .big__pillar {
+    grid-template-columns: 38px minmax(0, 1fr);
+  }
+
+  .work-card__title {
+    font-size: clamp(1.6rem, 8vw, 2.3rem);
+  }
+}
+
+@media (max-width: 560px) {
+  .id-card-wrap__asterisk {
+    right: -4px;
+    top: -26px;
+  }
+}
+
+@media (max-width: 520px) {
+  .about__facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .about__actions {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .id-card {
+    aspect-ratio: 4 / 5.15;
+  }
+
+  .id-card__initial {
+    font-size: clamp(11rem, 52vw, 15rem);
+  }
+
+  .id-card__sun {
+    width: 260px;
+    height: 260px;
+  }
+
+  .hero__edition {
+    display: none;
+  }
+
+  .hero__scroll {
+    display: none;
+  }
+
+  .mobile-menu__foot {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .mobile-menu__meta {
+    text-align: left;
+  }
+}

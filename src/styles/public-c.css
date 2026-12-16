@@ -1,0 +1,416 @@
+/* ============================================================
+   EMJ — Portfolio BIG 2027 · Public C : parcours & formation
+   ============================================================ */
+
+.journey {
+  background: var(--bone);
+  color: var(--ink);
+}
+
+.journey__layout {
+  display: grid;
+  grid-template-columns: minmax(0, 0.72fr) minmax(0, 1.62fr);
+  gap: clamp(28px, 5vw, 88px);
+  align-items: start;
+  margin-bottom: clamp(68px, 8.5vw, 124px);
+}
+
+.journey__intro {
+  position: sticky;
+  top: 116px;
+}
+
+.journey__intro p {
+  max-width: 34ch;
+  margin-bottom: 26px;
+  font-family: var(--font-grotesk);
+  font-size: clamp(1rem, 1.25vw, 1.12rem);
+  line-height: 1.65;
+  color: rgba(11, 11, 12, 0.68);
+}
+
+.journey__mark {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: rgba(11, 11, 12, 0.6);
+}
+
+.journey__mark-line {
+  position: relative;
+  display: block;
+  width: 92px;
+  height: 1px;
+  background: rgba(11, 11, 12, 0.3);
+}
+
+.journey__mark-line::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: 0;
+  width: 8px;
+  height: 8px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: var(--flame);
+}
+
+.journey__list {
+  display: flex;
+  flex-direction: column;
+}
+
+.exp {
+  border-top: 1px solid rgba(11, 11, 12, 0.18);
+}
+
+.exp:last-child {
+  border-bottom: 1px solid rgba(11, 11, 12, 0.18);
+}
+
+.exp__heading {
+  font: inherit;
+}
+
+.exp__trigger {
+  display: grid;
+  grid-template-columns: 42px 142px minmax(0, 1fr) auto 40px;
+  grid-template-areas: 'num period main tags toggle';
+  align-items: center;
+  gap: clamp(10px, 1.8vw, 22px);
+  width: 100%;
+  padding: 24px 0;
+  color: inherit;
+  text-align: left;
+}
+
+.exp__num {
+  grid-area: num;
+  align-self: start;
+  padding-top: 5px;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--flame);
+}
+
+.exp__period {
+  grid-area: period;
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  line-height: 1.55;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: rgba(11, 11, 12, 0.56);
+}
+
+.exp__main {
+  grid-area: main;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.exp__role {
+  font-family: var(--font-sans);
+  font-weight: 800;
+  font-size: clamp(1.2rem, 2vw, 1.8rem);
+  line-height: 1.1;
+  letter-spacing: -0.032em;
+  transition: color 0.25s ease;
+}
+
+.exp__trigger:hover .exp__role {
+  color: var(--flame);
+}
+
+.exp__company {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+  font-size: 0.88rem;
+  font-weight: 500;
+  color: rgba(11, 11, 12, 0.64);
+}
+
+.exp__at {
+  font-weight: 800;
+  color: var(--flame);
+}
+
+.exp__now {
+  margin-left: 6px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--acid);
+  font-family: var(--font-mono);
+  font-size: 0.54rem;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.exp__tags {
+  grid-area: tags;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+  max-width: 196px;
+}
+
+.exp__tags .chip {
+  padding: 5px 9px;
+  font-size: 0.56rem;
+  color: rgba(11, 11, 12, 0.68);
+}
+
+.exp__toggle {
+  grid-area: toggle;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 1px solid rgba(11, 11, 12, 0.24);
+  border-radius: 50%;
+  color: var(--ink);
+  transition:
+    transform 0.45s var(--ease-out),
+    background-color 0.3s ease,
+    color 0.3s ease,
+    border-color 0.3s ease;
+}
+
+.exp__trigger:hover .exp__toggle {
+  border-color: var(--ink);
+}
+
+.exp.is-open .exp__toggle {
+  transform: rotate(45deg);
+  background: var(--ink);
+  color: var(--acid);
+  border-color: var(--ink);
+}
+
+.exp__panel {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.55s var(--ease-out);
+}
+
+.exp.is-open .exp__panel {
+  grid-template-rows: 1fr;
+}
+
+.exp__panel-inner {
+  overflow: hidden;
+  padding-left: clamp(0px, 6vw, 74px);
+}
+
+.exp__summary {
+  max-width: 68ch;
+  margin-bottom: 16px;
+  font-family: var(--font-grotesk);
+  font-size: 1.01rem;
+  line-height: 1.6;
+  color: rgba(11, 11, 12, 0.78);
+}
+
+.exp__bullets {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 26px;
+}
+
+.exp__bullets li {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 10px;
+  font-size: 0.94rem;
+  line-height: 1.62;
+  color: rgba(11, 11, 12, 0.8);
+}
+
+.exp__bullet-mark {
+  margin-top: 1px;
+  font-size: 0.72rem;
+  color: var(--flame);
+}
+
+.exp__location {
+  margin-top: -14px;
+  padding-bottom: 24px;
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: rgba(11, 11, 12, 0.5);
+}
+
+/* ---------- Education ---------- */
+.education {
+  padding-top: clamp(36px, 4.6vw, 60px);
+  border-top: 1px solid var(--line-light);
+}
+
+.education__head {
+  display: grid;
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+  gap: 14px 48px;
+  align-items: end;
+  margin-bottom: 30px;
+}
+
+.education__head .eyebrow {
+  grid-column: 1 / -1;
+  color: var(--flame);
+}
+
+.education__head h3 {
+  font-family: var(--font-sans);
+  font-weight: 900;
+  font-size: clamp(2rem, 4.2vw, 4rem);
+  line-height: 0.94;
+  letter-spacing: -0.042em;
+  text-transform: uppercase;
+}
+
+.education__head h3 em {
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-weight: 400;
+  letter-spacing: -0.015em;
+  text-transform: none;
+  color: var(--flame);
+}
+
+.education__head p {
+  justify-self: end;
+  max-width: 46ch;
+  font-size: 0.95rem;
+  line-height: 1.62;
+  color: rgba(11, 11, 12, 0.65);
+}
+
+.education__cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.edu-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 256px;
+  padding: 25px;
+  border: 1px solid rgba(11, 11, 12, 0.15);
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.24);
+  transition:
+    transform 0.4s var(--ease-out),
+    border-color 0.3s ease,
+    background-color 0.3s ease,
+    box-shadow 0.4s ease;
+}
+
+.edu-card:hover {
+  transform: translateY(-5px);
+  border-color: rgba(11, 11, 12, 0.4);
+  background: rgba(255, 255, 255, 0.5);
+  box-shadow: 0 24px 50px -30px rgba(11, 11, 12, 0.35);
+}
+
+.edu-card__top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 30px;
+  color: rgba(11, 11, 12, 0.62);
+}
+
+.edu-card__num {
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  font-weight: 600;
+  color: var(--flame);
+}
+
+.edu-card__period {
+  margin-bottom: 7px;
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: rgba(11, 11, 12, 0.55);
+}
+
+.edu-card__degree {
+  margin-bottom: 8px;
+  font-family: var(--font-sans);
+  font-weight: 800;
+  font-size: clamp(1.3rem, 1.8vw, 1.65rem);
+  line-height: 1.08;
+  letter-spacing: -0.03em;
+}
+
+.edu-card__school {
+  font-size: 0.88rem;
+  color: rgba(11, 11, 12, 0.64);
+}
+
+.edu-card__school span {
+  opacity: 0.82;
+}
+
+.edu-card__desc {
+  margin-top: 12px;
+  font-size: 0.88rem;
+  line-height: 1.6;
+  color: rgba(11, 11, 12, 0.64);
+}
+
+.edu-card--langs {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--bone);
+}
+
+.edu-card--langs:hover {
+  border-color: var(--ink);
+  background: #16161a;
+  box-shadow: 0 26px 56px -30px rgba(11, 11, 12, 0.8);
+}
+
+.edu-card--langs .edu-card__top {
+  color: rgba(242, 238, 228, 0.6);
+}
+
+.edu-card--langs .edu-card__num {
+  color: var(--acid);
+}
+
+.edu-card--langs .edu-card__period {
+  color: rgba(242, 238, 228, 0.55);
+}
+
+.edu-card__lang {
+  margin-bottom: 6px;
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: clamp(2.3rem, 3.4vw, 3.1rem);
+  line-height: 1;
+  color: var(--acid);
+}
+
+.edu-card--langs .edu-card__school {
+  color: rgba(242, 238, 228, 0.64);
+}

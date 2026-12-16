@@ -1,0 +1,12 @@
+{
+  "name": "Enock J. Mignanwande — Portfolio BIG 2027",
+  "short_name": "EMJ 2027",
+  "description": "Portfolio d'Enock J. Mignanwande, développeur fullstack à Cotonou.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0B0B0C",
+  "theme_color": "#0B0B0C",
+  "icons": [
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
